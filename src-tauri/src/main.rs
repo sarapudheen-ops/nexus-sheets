@@ -1,8 +1,8 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod data;
 mod commands;
+mod data;
 mod formula;
 mod import_export;
 
@@ -10,6 +10,7 @@ use commands::*;
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             get_sheet_data,
             update_cell,
@@ -98,6 +99,15 @@ fn main() {
             get_all_function_info,
             clear_formula_cache,
             get_cache_stats,
+            create_pivot_table,
+            update_pivot_table,
+            refresh_pivot_table,
+            delete_pivot_table,
+            get_pivot_tables,
+            add_sparkline,
+            update_sparkline,
+            delete_sparkline,
+            get_sparkline_data,
             cache_formula_result,
             get_cached_formula_result,
             get_cell_accessibility_info,

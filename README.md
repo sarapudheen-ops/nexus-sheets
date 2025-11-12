@@ -74,3 +74,5 @@ The app uses:
 - Only loads visible data
 - Sparse storage (empty cells use no memory)
 - Virtual scrolling (renders ~20 rows at a time)
+# nexus-sheets
+# nexus-sheets

@@ -1,6 +1,6 @@
 use crate::formula::{CellValue, Evaluator};
 use crate::formula::parser::CellReference;
-use crate::formula::dependency::{col_to_letter, letter_to_col};
+use crate::formula::dependency::col_to_letter;
 use crate::data::{Sheet, Cell};
 use std::collections::HashMap;
 use regex::Regex;
@@ -53,6 +53,7 @@ impl AutoFillRange {
 }
 
 pub struct AutoFiller {
+    #[allow(dead_code)]
     evaluator: Evaluator,
 }
 
@@ -723,7 +724,6 @@ impl AutoFiller {
         let tokens = parser.tokenize().map_err(|e| format!("Tokenize error: {:?}", e))?;
         
         let mut result = String::new();
-        let mut pos = 0; // Position in the original formula string
         
         for token in &tokens {
             match &token.token_type {

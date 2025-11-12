@@ -1530,3 +1530,481 @@ pub fn get_hyperlinks_in_range(sheet_id: String, start_row: usize, start_col: us
 
     Ok(hyperlinks)
 }
+
+// Pivot Table Commands
+
+#[tauri::command]
+pub fn create_pivot_table(
+    sheet_id: String,
+    pivot_table_id: String,
+    name: String,
+    source_range: String,
+    row_fields: Vec<String>,
+    column_fields: Vec<String>,
+    value_fields: Vec<(String, String)>, // (source_column, aggregation_type)
+    filter_fields: Vec<String>,
+) -> Result<(), String> {
+    use crate::data::{PivotTable, PivotField, PivotFieldType, ValueField, AggregationType};
+    
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Convert string fields to PivotField structs
+    let row_pivot_fields: Vec<PivotField> = row_fields.iter().map(|name| PivotField {
+        name: name.clone(),
+        field_type: PivotFieldType::Row,
+        grouping_options: crate::data::GroupingOptions {
+            date_grouping: None,
+            number_grouping: None,
+            custom_grouping: None,
+        },
+        show_totals: true,
+        sort_order: crate::data::SortOrder::Ascending,
+    }).collect();
+
+    let column_pivot_fields: Vec<PivotField> = column_fields.iter().map(|name| PivotField {
+        name: name.clone(),
+        field_type: PivotFieldType::Column,
+        grouping_options: crate::data::GroupingOptions {
+            date_grouping: None,
+            number_grouping: None,
+            custom_grouping: None,
+        },
+        show_totals: true,
+        sort_order: crate::data::SortOrder::Ascending,
+    }).collect();
+
+    let filter_pivot_fields: Vec<PivotField> = filter_fields.iter().map(|name| PivotField {
+        name: name.clone(),
+        field_type: PivotFieldType::Filter,
+        grouping_options: crate::data::GroupingOptions {
+            date_grouping: None,
+            number_grouping: None,
+            custom_grouping: None,
+        },
+        show_totals: false,
+        sort_order: crate::data::SortOrder::Ascending,
+    }).collect();
+
+    // Convert value fields
+    let value_pivot_fields: Vec<ValueField> = value_fields.iter().map(|(col, agg)| {
+        let aggregation = match agg.as_str() {
+            "sum" => AggregationType::Sum,
+            "count" => AggregationType::Count,
+            "average" => AggregationType::Average,
+            "min" => AggregationType::Min,
+            "max" => AggregationType::Max,
+            "stddev" => AggregationType::StdDev,
+            "var" => AggregationType::Var,
+            _ => AggregationType::Sum, // Default
+        };
+        
+        ValueField {
+            source_column: col.clone(),
+            aggregation_type: aggregation,
+            display_name: format!("{} of {}", agg, col),
+            number_format: None,
+            show_as: None,
+        }
+    }).collect();
+
+    let pivot_table = PivotTable {
+        id: pivot_table_id,
+        name,
+        source_range,
+        row_fields: row_pivot_fields,
+        column_fields: column_pivot_fields,
+        value_fields: value_pivot_fields,
+        filter_fields: filter_pivot_fields,
+        calculated_data: Vec::new(),
+        row_count: 0,
+        col_count: 0,
+        position: (0, 0),
+    };
+
+    sheet.create_pivot_table(pivot_table)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_pivot_table(
+    sheet_id: String,
+    pivot_table_id: String,
+    name: Option<String>,
+    source_range: Option<String>,
+    row_fields: Option<Vec<String>>,
+    column_fields: Option<Vec<String>>,
+    value_fields: Option<Vec<(String, String)>>,
+    filter_fields: Option<Vec<String>>,
+) -> Result<(), String> {
+    use crate::data::{PivotField, PivotFieldType, ValueField, AggregationType};
+    
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Get the existing pivot table
+    let mut pivot_table = sheet
+        .get_pivot_table(&pivot_table_id)
+        .ok_or_else(|| "Pivot table not found".to_string())?
+        .clone();
+
+    // Update fields if provided
+    if let Some(n) = name {
+        pivot_table.name = n;
+    }
+    if let Some(sr) = source_range {
+        pivot_table.source_range = sr;
+    }
+    if let Some(rf) = row_fields {
+        pivot_table.row_fields = rf.iter().map(|name| PivotField {
+            name: name.clone(),
+            field_type: PivotFieldType::Row,
+            grouping_options: crate::data::GroupingOptions {
+                date_grouping: None,
+                number_grouping: None,
+                custom_grouping: None,
+            },
+            show_totals: true,
+            sort_order: crate::data::SortOrder::Ascending,
+        }).collect();
+    }
+    if let Some(cf) = column_fields {
+        pivot_table.column_fields = cf.iter().map(|name| PivotField {
+            name: name.clone(),
+            field_type: PivotFieldType::Column,
+            grouping_options: crate::data::GroupingOptions {
+                date_grouping: None,
+                number_grouping: None,
+                custom_grouping: None,
+            },
+            show_totals: true,
+            sort_order: crate::data::SortOrder::Ascending,
+        }).collect();
+    }
+    if let Some(vf) = value_fields {
+        pivot_table.value_fields = vf.iter().map(|(col, agg)| {
+            let aggregation = match agg.as_str() {
+                "sum" => AggregationType::Sum,
+                "count" => AggregationType::Count,
+                "average" => AggregationType::Average,
+                "min" => AggregationType::Min,
+                "max" => AggregationType::Max,
+                "stddev" => AggregationType::StdDev,
+                "var" => AggregationType::Var,
+                _ => AggregationType::Sum,
+            };
+            
+            ValueField {
+                source_column: col.clone(),
+                aggregation_type: aggregation,
+                display_name: format!("{} of {}", agg, col),
+                number_format: None,
+                show_as: None,
+            }
+        }).collect();
+    }
+    if let Some(ff) = filter_fields {
+        pivot_table.filter_fields = ff.iter().map(|name| PivotField {
+            name: name.clone(),
+            field_type: PivotFieldType::Filter,
+            grouping_options: crate::data::GroupingOptions {
+                date_grouping: None,
+                number_grouping: None,
+                custom_grouping: None,
+            },
+            show_totals: false,
+            sort_order: crate::data::SortOrder::Ascending,
+        }).collect();
+    }
+
+    sheet.update_pivot_table(pivot_table)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn refresh_pivot_table(
+    sheet_id: String,
+    pivot_table_id: String,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    // Clone the sheet to use as source
+    let source_sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?
+        .clone();
+    
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    sheet.refresh_pivot_table(&pivot_table_id, &source_sheet)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_pivot_table(
+    sheet_id: String,
+    pivot_table_id: String,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    sheet.delete_pivot_table(&pivot_table_id)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_pivot_tables(
+    sheet_id: String,
+) -> Result<Vec<crate::data::PivotTable>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    Ok(sheet.pivot_tables.clone())
+}
+
+// Sparkline Commands
+
+#[tauri::command]
+pub fn add_sparkline(
+    sheet_id: String,
+    row: usize,
+    col: usize,
+    data_range: String,
+    sparkline_type: String,
+    line_color: Option<String>,
+    fill_color: Option<String>,
+    negative_color: Option<String>,
+    high_point_color: Option<String>,
+    low_point_color: Option<String>,
+    show_markers: Option<bool>,
+) -> Result<(), String> {
+    use crate::data::{Sparkline, SparklineType, SparklineOptions};
+    
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let sparkline_type_enum = match sparkline_type.as_str() {
+        "line" => SparklineType::Line,
+        "column" => SparklineType::Column,
+        "winloss" => SparklineType::WinLoss,
+        _ => return Err("Invalid sparkline type. Use 'line', 'column', or 'winloss'".to_string()),
+    };
+
+    let options = SparklineOptions {
+        line_color: line_color.unwrap_or_else(|| "#0078d4".to_string()),
+        fill_color: Some(fill_color.unwrap_or_else(|| "#0078d4".to_string())),
+        negative_color: Some(negative_color.unwrap_or_else(|| "#f48771".to_string())),
+        high_point_color: Some(high_point_color.unwrap_or_else(|| "#4ec9b0".to_string())),
+        low_point_color: Some(low_point_color.unwrap_or_else(|| "#f48771".to_string())),
+        show_markers: show_markers.unwrap_or(false),
+        axis_color: Some("#888".to_string()),
+    };
+
+    let sparkline = Sparkline {
+        data_range,
+        sparkline_type: sparkline_type_enum,
+        options,
+    };
+
+    // Get or create the cell
+    if let Some(cell) = sheet.get_cell(row, col) {
+        let mut updated_cell = cell.clone();
+        updated_cell.metadata.sparkline = Some(sparkline);
+        sheet.set_cell(row, col, updated_cell);
+    } else {
+        let mut new_cell = crate::data::Cell::new_value(String::new());
+        new_cell.metadata.sparkline = Some(sparkline);
+        sheet.set_cell(row, col, new_cell);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_sparkline(
+    sheet_id: String,
+    row: usize,
+    col: usize,
+    data_range: Option<String>,
+    sparkline_type: Option<String>,
+    line_color: Option<String>,
+    fill_color: Option<String>,
+    negative_color: Option<String>,
+    high_point_color: Option<String>,
+    low_point_color: Option<String>,
+    show_markers: Option<bool>,
+) -> Result<(), String> {
+    use crate::data::{SparklineType};
+    
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let cell = sheet.get_cell(row, col)
+        .ok_or_else(|| "Cell not found".to_string())?;
+    
+    let mut updated_cell = cell.clone();
+    let sparkline = updated_cell.metadata.sparkline.as_mut()
+        .ok_or_else(|| "No sparkline found in this cell".to_string())?;
+
+    // Update fields if provided
+    if let Some(dr) = data_range {
+        sparkline.data_range = dr;
+    }
+    if let Some(st) = sparkline_type {
+        sparkline.sparkline_type = match st.as_str() {
+            "line" => SparklineType::Line,
+            "column" => SparklineType::Column,
+            "winloss" => SparklineType::WinLoss,
+            _ => return Err("Invalid sparkline type".to_string()),
+        };
+    }
+    if let Some(lc) = line_color {
+        sparkline.options.line_color = lc;
+    }
+    if let Some(fc) = fill_color {
+        sparkline.options.fill_color = Some(fc);
+    }
+    if let Some(nc) = negative_color {
+        sparkline.options.negative_color = Some(nc);
+    }
+    if let Some(hpc) = high_point_color {
+        sparkline.options.high_point_color = Some(hpc);
+    }
+    if let Some(lpc) = low_point_color {
+        sparkline.options.low_point_color = Some(lpc);
+    }
+    if let Some(sm) = show_markers {
+        sparkline.options.show_markers = sm;
+    }
+    
+    sheet.set_cell(row, col, updated_cell);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_sparkline(
+    sheet_id: String,
+    row: usize,
+    col: usize,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let cell = sheet.get_cell(row, col)
+        .ok_or_else(|| "Cell not found".to_string())?;
+    
+    let mut updated_cell = cell.clone();
+    updated_cell.metadata.sparkline = None;
+    sheet.set_cell(row, col, updated_cell);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_sparkline_data(
+    sheet_id: String,
+    data_range: String,
+) -> Result<Vec<f64>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Parse the range (e.g., "A1:A10")
+    let (start_row, start_col, end_row, end_col) = parse_range_string(&data_range)?;
+
+    let mut values = Vec::new();
+
+    // Extract values from the range
+    for row in start_row..=end_row {
+        for col in start_col..=end_col {
+            if let Some(cell) = sheet.get_cell(row, col) {
+                // Try to parse as number
+                if let Ok(num) = cell.display_value.parse::<f64>() {
+                    values.push(num);
+                } else {
+                    // If not a number, use 0
+                    values.push(0.0);
+                }
+            } else {
+                values.push(0.0);
+            }
+        }
+    }
+
+    Ok(values)
+}
+
+
+// Helper function to parse range strings like "A1:B10"
+fn parse_range_string(range_str: &str) -> Result<(usize, usize, usize, usize), String> {
+    let parts: Vec<&str> = range_str.split(':').collect();
+    if parts.len() != 2 {
+        return Err("Invalid range format. Expected format: A1:B10".to_string());
+    }
+
+    let (start_col, start_row) = parse_cell_address(parts[0])?;
+    let (end_col, end_row) = parse_cell_address(parts[1])?;
+
+    Ok((start_row, start_col, end_row, end_col))
+}
+
+// Helper function to parse cell address like "A1"
+fn parse_cell_address(addr: &str) -> Result<(usize, usize), String> {
+    let mut col_str = String::new();
+    let mut row_str = String::new();
+    
+    for ch in addr.chars() {
+        if ch.is_alphabetic() {
+            col_str.push(ch);
+        } else if ch.is_numeric() {
+            row_str.push(ch);
+        }
+    }
+    
+    if col_str.is_empty() || row_str.is_empty() {
+        return Err(format!("Invalid cell address: {}", addr));
+    }
+    
+    // Convert column letters to number (A=0, B=1, ..., Z=25, AA=26, etc.)
+    let mut col = 0usize;
+    for ch in col_str.chars() {
+        col = col * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+    }
+    col -= 1; // Convert to 0-indexed
+    
+    // Parse row number (1-indexed in Excel notation, convert to 0-indexed)
+    let row = row_str.parse::<usize>()
+        .map_err(|_| format!("Invalid row number: {}", row_str))?;
+    
+    if row == 0 {
+        return Err("Row number must be greater than 0".to_string());
+    }
+    
+    Ok((col, row - 1))
+}

@@ -133,6 +133,96 @@ export interface HeaderFooter {
   is_bold: boolean;
 }
 
+// Pivot table types
+export interface PivotTable {
+  id: string;
+  name: string;
+  source_range: string;
+  row_fields: PivotField[];
+  column_fields: PivotField[];
+  value_fields: ValueField[];
+  filter_fields: PivotField[];
+  row_count: number;
+  col_count: number;
+  calculated_data: string[][];
+  position: [number, number];
+}
+
+export interface PivotField {
+  name: string;
+  field_type: PivotFieldType;
+  grouping_options: GroupingOptions;
+  show_totals: boolean;
+  sort_order: SortOrder;
+}
+
+export type PivotFieldType = "Row" | "Column" | "Value" | "Filter";
+
+export type SortOrder = "Ascending" | "Descending";
+
+export interface ValueField {
+  source_column: string;
+  aggregation_type: AggregationType;
+  display_name: string;
+  number_format?: string;
+  show_as?: ShowAsType;
+}
+
+export type AggregationType =
+  | "Sum"
+  | "Count"
+  | "Average"
+  | "Min"
+  | "Max"
+  | "StdDev"
+  | "Var"
+  | "CountNumbers"
+  | "RunningTotal";
+
+export type ShowAsType =
+  | "Normal"
+  | "PercentOfRow"
+  | "PercentOfColumn"
+  | "PercentOfTotal"
+  | "DifferenceFrom"
+  | "PercentDifferenceFrom";
+
+export interface GroupingOptions {
+  date_grouping?: DateGrouping;
+  number_grouping?: NumberGrouping;
+  custom_grouping?: CustomGrouping;
+}
+
+export interface DateGrouping {
+  group_by: DateGroupBy;
+  start_date?: string;
+  end_date?: string;
+}
+
+export type DateGroupBy =
+  | "Years"
+  | "Quarters"
+  | "Months"
+  | "Days"
+  | "Hours"
+  | "Minutes"
+  | "Seconds";
+
+export interface NumberGrouping {
+  start: number;
+  end: number;
+  interval: number;
+}
+
+export interface CustomGrouping {
+  groups: CustomGroup[];
+}
+
+export interface CustomGroup {
+  name: string;
+  values: string[];
+}
+
 // Goal Seek types
 export interface GoalSeekParams {
   target_cell_row: number;

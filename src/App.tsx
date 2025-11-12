@@ -46,8 +46,13 @@ function App() {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+S for Save
+      if (e.ctrlKey && e.key === "s") {
+        e.preventDefault();
+        handleSaveWorkbook();
+      }
       // Ctrl+F for Find
-      if (e.ctrlKey && e.key === "f") {
+      else if (e.ctrlKey && e.key === "f") {
         e.preventDefault();
         setFindReplaceMode("find");
       }
@@ -394,6 +399,30 @@ function App() {
     }
   };
 
+  const handleSaveWorkbook = async () => {
+    try {
+      // Use the Tauri dialog to save file with .kss extension
+      const filePath = await invoke<string | null>("save_file_dialog", { 
+        file_type: "native"  // native .kss format
+      });
+      
+      if (filePath) {
+        // Ensure the file has .kss extension
+        const finalPath = filePath.endsWith('.kss') ? filePath : `${filePath}.kss`;
+        
+        // Save the workbook in native format
+        await invoke("save_workbook", {
+          filePath: finalPath
+        });
+        
+        alert("Workbook saved successfully!");
+      }
+    } catch (error) {
+      console.error("Failed to save workbook:", error);
+      alert(`Save failed: ${error}`);
+    }
+  };
+
   const handleExportFile = async () => {
     try {
       // Use the Tauri dialog to save file
@@ -477,6 +506,9 @@ function App() {
         </button>
         <button className="btn-primary" onClick={() => setIsSheetProtectionOpen(true)}>
           🔒 Sheet Protection
+        </button>
+        <button className="btn-primary" onClick={handleSaveWorkbook}>
+          💾 Save Workbook
         </button>
         <button className="btn-primary" onClick={handleImportFile}>
           📥 Import File
