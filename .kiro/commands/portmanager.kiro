@@ -1,0 +1,22 @@
+{
+  "command": "portmanager",
+  "description": "Port management utility for Nexus Sheets development",
+  "execution": {
+    "type": "shell",
+    "script": "../.kiro/port-manager.sh",
+    "workingDirectory": ".",
+    "arguments": ["${input:command}"]
+  },
+  "options": [
+    "check",
+    "kill", 
+    "list",
+    "free",
+    "all"
+  ],
+  "input": {
+    "id": "command",
+    "description": "Port management command: check, kill, list, free, all",
+    "default": "check"
+  }
+}

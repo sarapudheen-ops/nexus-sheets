@@ -1,0 +1,16 @@
+{
+  "command": "autoall",
+  "description": "Combined automation: Debug, Build, or Test Nexus Sheets application",
+  "execution": {
+    "type": "shell",
+    "script": "../.kiro/automate-combined.sh",
+    "workingDirectory": "."
+  },
+  "interactive": true,
+  "options": [
+    "debug",
+    "build", 
+    "test",
+    "quick-debug"
+  ]
+}

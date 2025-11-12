@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "Task Completion Trigger",
+  "description": "Monitors task completion files and automatically starts the next task in sequence when a task is marked as complete",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      ".amazonq/cli-todo-lists/*.json"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A task list file has been updated. Check if any tasks have been marked as complete. If a task was just completed, identify the next pending task in the list and start working on it automatically. Provide a brief summary of what task was completed and what task you're starting next."
+  }
+}

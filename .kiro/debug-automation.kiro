@@ -1,0 +1,72 @@
+{
+  "name": "Nexus Sheets Debug Automation",
+  "version": "1.0",
+  "description": "Automated debugging setup for Nexus Sheets application",
+  "triggers": {
+    "onOpen": [
+      {
+        "name": "Setup Debug Environment",
+        "command": "npm install",
+        "condition": "needsInstall"
+      }
+    ],
+    "onDebug": [
+      {
+        "name": "Start Development Server",
+        "command": "npm run tauri:dev",
+        "type": "background"
+      },
+      {
+        "name": "Open Browser DevTools",
+        "command": "open-devtools"
+      }
+    ]
+  },
+  "debugConfigurations": [
+    {
+      "name": "Full App Debug",
+      "type": "tauri",
+      "request": "launch",
+      "command": "npm run tauri:dev",
+      "autoStart": true,
+      "autoOpenDevTools": true
+    },
+    {
+      "name": "Frontend Only Debug",
+      "type": "web",
+      "request": "launch",
+      "command": "npm run dev",
+      "url": "http://localhost:5173",
+      "autoOpenDevTools": true
+    },
+    {
+      "name": "Backend Only Debug",
+      "type": "rust",
+      "request": "launch",
+      "command": "cargo tauri dev",
+      "workingDirectory": "./src-tauri",
+      "autoStart": false
+    }
+  ],
+  "watchers": [
+    {
+      "name": "TypeScript Files",
+      "pattern": "src/**/*.tsx",
+      "command": "tsc --noEmit"
+    },
+    {
+      "name": "Rust Files", 
+      "pattern": "src-tauri/src/**/*.rs",
+      "command": "cargo check"
+    }
+  ],
+  "hooks": {
+    "preDebug": [
+      "npm install",
+      "tsc --noEmit"
+    ],
+    "postDebug": [
+      "echo 'Debug session ended'"
+    ]
+  }
+}

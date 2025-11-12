@@ -1,0 +1,103 @@
+#[tauri::command]
+pub fn create_named_range(
+    name: String,
+    range: String,
+    scope_type: String,       // "workbook" or "sheet"
+    sheet_id: Option<String>, // Required if scope is "sheet"
+) -> Result<(), String> {
+    // Validate name - must start with letter/underscore and contain only alphanumeric characters, underscores, or periods
+    if name.is_empty() {
+        return Err("Named range name cannot be empty".to_string());
+    }
+
+    // Check if name is valid (starts with letter/underscore, then alphanumeric/underscore/period)
+    let first_char = name.chars().next().unwrap();
+    if !first_char.is_alphabetic() && first_char != '_' {
+        return Err("Named range name must start with a letter or underscore".to_string());
+    }
+
+    for c in name.chars() {
+        if !c.is_alphanumeric() && c != '_' && c != '.' {
+            return Err("Named range name can only contain alphanumeric characters, underscores, or periods".to_string());
+        }
+    }
+
+    // Validate scope
+    let scope = match scope_type.as_str() {
+        "workbook" => NamedRangeScope::Workbook,
+        "sheet" => {
+            let sheet_id = sheet_id
+                .ok_or_else(|| "Sheet ID required for sheet-scoped named range".to_string())?;
+            NamedRangeScope::Sheet(sheet_id)
+        }
+        _ => return Err("Scope must be 'workbook' or 'sheet'".to_string()),
+    };
+
+    let mut workbook = DATA_STORE.workbook.lock().map_err(|e| e.to_string())?;
+
+    // Check for name uniqueness within the scope
+    match &scope {
+        NamedRangeScope::Workbook => {
+            // Check if name already exists in workbook scope
+            if workbook.named_ranges.contains_key(&name) {
+                return Err(
+                    "Named range with this name already exists in workbook scope".to_string(),
+                );
+            }
+        }
+        NamedRangeScope::Sheet(sheet_id) => {
+            // Check if name already exists in workbook scope or sheet scope
+            if workbook.named_ranges.contains_key(&name) {
+                return Err(
+                    "Named range with this name already exists in workbook scope".to_string(),
+                );
+            }
+
+            // Check for sheet-scoped ranges (this would require checking if any existing ranges have this name)
+            // In practice, we might need to check all sheet-scoped ranges for this specific sheet
+            for (existing_name, existing_range) in &workbook.named_ranges {
+                if existing_name == &name {
+                    if let NamedRangeScope::Sheet(existing_sheet_id) = &existing_range.scope {
+                        if existing_sheet_id == sheet_id {
+                            return Err(
+                                "Named range with this name already exists in this sheet scope"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Create the named range
+    let named_range = NamedRange {
+        name: name.clone(),
+        range: range.clone(),
+        scope,
+    };
+
+    // Insert into named ranges
+    workbook.named_ranges.insert(name, named_range);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_named_range(name: String) -> Result<(), String> {
+    let mut workbook = DATA_STORE.workbook.lock().map_err(|e| e.to_string())?;
+
+    // Remove the named range
+    workbook.named_ranges.remove(&name);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_named_ranges() -> Result<Vec<NamedRange>, String> {
+    let workbook = DATA_STORE.workbook.lock().map_err(|e| e.to_string())?;
+
+    let named_ranges: Vec<NamedRange> = workbook.named_ranges.values().cloned().collect();
+
+    Ok(named_ranges)
+}

@@ -1,0 +1,12 @@
+{
+  "command": "tscleanup",
+  "description": "TypeScript cleanup and analysis tool for Nexus Sheets",
+  "execution": {
+    "type": "shell",
+    "script": "../.kiro/ts-cleanup-tool.sh",
+    "workingDirectory": "."
+  },
+  "analysis": true,
+  "cleanup": true,
+  "typescript": true
+}

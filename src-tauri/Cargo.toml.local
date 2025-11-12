@@ -1,0 +1,5 @@
+[target.debian]
+rustflags = ["-C", "link-args=-L/usr/lib/x86_64-linux-gnu"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

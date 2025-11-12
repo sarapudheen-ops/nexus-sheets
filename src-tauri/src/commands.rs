@@ -1,0 +1,1532 @@
+use crate::data::{Cell, CellFormat, DataStore, Hyperlink, Sheet};
+use crate::formula::{Evaluator, Parser};
+use crate::import_export::{self, NativeFormatHandler, VersionManager, VersionInfo};
+use serde::{Deserialize, Serialize};
+use once_cell::sync::Lazy;
+use std::sync::{Arc, Mutex};
+
+pub static DATA_STORE: Lazy<Arc<Mutex<DataStore>>> = 
+    Lazy::new(|| Arc::new(Mutex::new(DataStore::new())));
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CellData {
+    pub row: usize,
+    pub col: usize,
+    pub value: String,
+    pub formula: Option<String>,
+    pub is_formula: bool,
+    pub format: Option<CellFormat>,
+    pub hyperlink: Option<Hyperlink>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SheetMetadata {
+    pub id: String,
+    pub name: String,
+    pub row_count: usize,
+    pub col_count: usize,
+}
+
+#[tauri::command]
+pub fn get_sheet_data(
+    sheet_id: String,
+    start_row: usize,
+    end_row: usize,
+) -> Result<Vec<CellData>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let mut cells = Vec::new();
+    for row in start_row..=end_row.min(sheet.row_count) {
+        for col in 0..sheet.col_count {
+            if let Some(cell) = sheet.get_cell(row, col) {
+                cells.push(CellData {
+                    row,
+                    col,
+                    value: cell.display_value.clone(),
+                    formula: if cell.is_formula {
+                        Some(cell.raw_value.clone())
+                    } else {
+                        None
+                    },
+                    is_formula: cell.is_formula,
+                    format: cell.metadata.format.clone(),
+                    hyperlink: cell.metadata.hyperlink.clone(),
+                });
+            }
+        }
+    }
+    Ok(cells)
+}
+
+#[tauri::command]
+pub fn update_cell(
+    sheet_id: String,
+    row: usize,
+    col: usize,
+    value: String,
+) -> Result<String, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let cell = if value.starts_with('=') {
+        let formula = value[1..].to_string();
+        let mut parser = Parser::new(formula.clone());
+        match parser.tokenize() {
+            Ok(tokens) => {
+                let mut evaluator = Evaluator::new(tokens);
+                match evaluator.parse() {
+                    Ok(ast) => Cell::new_formula(value.clone(), ast, String::new()),
+                    Err(_) => Cell::new_value(value),
+                }
+            }
+            Err(_) => Cell::new_value(value),
+        }
+    } else {
+        Cell::new_value(value)
+    };
+
+    sheet.set_cell(row, col, cell.clone());
+    Ok(cell.display_value)
+}
+
+#[tauri::command]
+pub fn get_all_sheets() -> Result<Vec<SheetMetadata>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    Ok(workbook
+        .sheets
+        .iter()
+        .map(|s| SheetMetadata {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            row_count: s.row_count,
+            col_count: s.col_count,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn create_sheet(name: String) -> Result<SheetMetadata, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let id = format!("sheet_{}", workbook.sheets.len() + 1);
+    let sheet = Sheet::new(id.clone(), name.clone());
+    let metadata = SheetMetadata {
+        id: sheet.id.clone(),
+        name: sheet.name.clone(),
+        row_count: sheet.row_count,
+        col_count: sheet.col_count,
+    };
+    workbook.add_sheet(sheet);
+    Ok(metadata)
+}
+
+#[tauri::command]
+pub fn delete_sheet(sheet_id: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let index = workbook
+        .sheets
+        .iter()
+        .position(|s| s.id == sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    if workbook.sheets.len() <= 1 {
+        return Err("Cannot delete the last sheet".to_string());
+    }
+
+    workbook.remove_sheet(index);
+    Ok(())
+}
+
+// Stub functions for the other commands
+#[tauri::command]
+pub fn evaluate_formula() -> Result<String, String> {
+    Ok(String::new())
+}
+
+#[tauri::command]
+pub fn format_cell() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_cell_format() -> Result<Option<CellFormat>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn merge_cells() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unmerge_cells() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_merged_ranges() -> Result<Vec<()>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn add_conditional_format() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_conditional_format() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_conditional_formats() -> Result<Vec<()>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn evaluate_cell_conditional_format() -> Result<Option<()>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn set_cell_validation() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_cell_validation() -> Result<Option<()>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn create_named_range() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_named_range() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_named_ranges() -> Result<Vec<()>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn sort_range() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn apply_filter() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_filter() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_filtered_rows() -> Result<Vec<usize>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn create_chart() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_chart() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_chart() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_chart_data() -> Result<Option<()>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn get_charts() -> Result<Vec<()>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn find_in_sheet() -> Result<Vec<()>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn find_in_workbook() -> Result<Vec<()>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub fn replace_in_cell() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn replace_all() -> Result<usize, String> {
+    Ok(0)
+}
+
+#[tauri::command]
+pub fn insert_rows() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn insert_columns() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_rows() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_columns() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_rows() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unhide_rows() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_columns() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unhide_columns() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_row_height() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_column_width() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn auto_fit_rows() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn auto_fit_columns() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn copy_range() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cut_range() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn paste_range() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_clipboard_data() -> Result<Option<()>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn undo() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn redo() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn add_hyperlink() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn edit_hyperlink() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_hyperlink() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_hyperlink() -> Result<Option<Hyperlink>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn fill_range(
+    sheet_id: String,
+    start_row: usize,
+    start_col: usize,
+    end_row: usize,
+    end_col: usize,
+    fill_direction: String,  // "down", "right", "up", "left"
+) -> Result<(), String> {
+    use crate::formula::autofill::{AutoFiller, AutoFillRange, FillDirection};
+
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let fill_direction_enum = match fill_direction.as_str() {
+        "down" => FillDirection::Down,
+        "right" => FillDirection::Right,
+        "up" => FillDirection::Up,
+        "left" => FillDirection::Left,
+        _ => return Err("Invalid fill direction".to_string()),
+    };
+
+    // Create autofiller instance
+    let mut autofiller = AutoFiller::new();
+
+    // Calculate how many cells to fill based on direction
+    let count = match fill_direction_enum {
+        FillDirection::Down | FillDirection::Up => end_row - start_row + 1,
+        FillDirection::Right | FillDirection::Left => end_col - start_col + 1,
+    };
+
+    // Determine the source range (first cell in the direction of fill)
+    let source_range = match fill_direction_enum {
+        FillDirection::Down | FillDirection::Up => {
+            AutoFillRange::new(start_row, start_col, start_row, start_col) // Single cell
+        }
+        FillDirection::Right | FillDirection::Left => {
+            AutoFillRange::new(start_row, start_col, start_row, start_col) // Single cell
+        }
+    };
+
+    // Calculate target start position (skip the source cell)
+    let (target_start_row, target_start_col) = match fill_direction_enum {
+        FillDirection::Down => (start_row + 1, start_col),
+        FillDirection::Right => (start_row, start_col + 1),
+        FillDirection::Up => (start_row.saturating_sub(count - 1), start_col), // Fill up from start
+        FillDirection::Left => (start_row, start_col.saturating_sub(count - 1)), // Fill left from start
+    };
+
+    // Perform the fill operation
+    autofiller.fill_with_type(
+        sheet,
+        &source_range,
+        target_start_row,
+        target_start_col,
+        crate::formula::autofill::FillType::Series, // Use series fill to detect patterns
+        fill_direction_enum,
+        count.saturating_sub(1), // We already have the source cell
+    )?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn autofill_cells(
+    sheet_id: String,
+    source_start_row: usize,
+    source_start_col: usize,
+    source_end_row: usize,
+    source_end_col: usize,
+    target_start_row: usize,
+    target_start_col: usize,
+    target_end_row: usize,
+    target_end_col: usize,
+) -> Result<(), String> {
+    use crate::formula::autofill::{AutoFiller, AutoFillRange, FillDirection};
+
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let mut autofiller = AutoFiller::new();
+
+    // Determine direction based on relative positions
+    let _fill_direction = if target_start_row > source_end_row && target_start_col == source_start_col && target_end_col == source_end_col {
+        FillDirection::Down
+    } else if target_start_col > source_end_col && target_start_row == source_start_row && target_end_row == source_start_row {
+        FillDirection::Right
+    } else if target_end_row < source_start_row && target_start_col == source_start_col && target_end_col == source_end_col {
+        FillDirection::Up
+    } else if target_end_col < source_start_col && target_start_row == source_start_row && target_end_row == source_start_row {
+        FillDirection::Left
+    } else {
+        return Err("Unsupported autofill direction".to_string());
+    };
+
+    // Create source and target ranges
+    let source_range = AutoFillRange::new(source_start_row, source_start_col, source_end_row, source_end_col);
+    let target_range = AutoFillRange::new(target_start_row, target_start_col, target_end_row, target_end_col);
+
+    // Perform the fill operation
+    autofiller.fill_with_type_and_ranges(
+        sheet,
+        &source_range,
+        &target_range,
+        crate::formula::autofill::FillType::Series, // Use series fill to detect patterns
+    )?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn fill_range_with_type(
+    sheet_id: String,
+    start_row: usize,
+    start_col: usize,
+    end_row: usize,
+    end_col: usize,
+    fill_type: String,        // "copy", "series", "values_only", "formats_only"
+    fill_direction: String,   // "down", "right", "up", "left"
+) -> Result<(), String> {
+    use crate::formula::autofill::{AutoFiller, AutoFillRange, FillType, FillDirection};
+
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let fill_type_enum = match fill_type.as_str() {
+        "copy" => FillType::Copy,
+        "series" => FillType::Series,
+        "values_only" => FillType::ValuesOnly,
+        "formats_only" => FillType::FormatsOnly,
+        _ => return Err("Invalid fill type".to_string()),
+    };
+
+    let fill_direction_enum = match fill_direction.as_str() {
+        "down" => FillDirection::Down,
+        "right" => FillDirection::Right,
+        "up" => FillDirection::Up,
+        "left" => FillDirection::Left,
+        _ => return Err("Invalid fill direction".to_string()),
+    };
+
+    let mut autofiller = AutoFiller::new();
+
+    // Calculate how many cells to fill based on direction
+    let count = match fill_direction_enum {
+        FillDirection::Down | FillDirection::Up => end_row - start_row + 1,
+        FillDirection::Right | FillDirection::Left => end_col - start_col + 1,
+    };
+
+    // Determine the source range (first cell in the direction of fill)
+    let source_range = match fill_direction_enum {
+        FillDirection::Down | FillDirection::Up => {
+            AutoFillRange::new(start_row, start_col, start_row, start_col) // Single cell
+        }
+        FillDirection::Right | FillDirection::Left => {
+            AutoFillRange::new(start_row, start_col, start_row, start_col) // Single cell
+        }
+    };
+
+    // Calculate target start position (skip the source cell)
+    let (target_start_row, target_start_col) = match fill_direction_enum {
+        FillDirection::Down => (start_row + 1, start_col),
+        FillDirection::Right => (start_row, start_col + 1),
+        FillDirection::Up => (start_row.saturating_sub(count - 1), start_col), // Fill up from start
+        FillDirection::Left => (start_row, start_col.saturating_sub(count - 1)), // Fill left from start
+    };
+
+    // Perform the fill operation with the specified type
+    autofiller.fill_with_type(
+        sheet,
+        &source_range,
+        target_start_row,
+        target_start_col,
+        fill_type_enum,
+        fill_direction_enum,
+        count.saturating_sub(1), // We already have the source cell
+    )?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_sheet(sheet_id: String, new_name: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let old_name = {
+        let sheet = workbook
+            .get_sheet_by_id(&sheet_id)
+            .ok_or_else(|| "Sheet not found".to_string())?
+            .name
+            .clone();
+        sheet
+    };
+
+    // Validate name is not empty
+    if new_name.trim().is_empty() {
+        return Err("Sheet name cannot be empty".to_string());
+    }
+
+    // Validate name doesn't already exist
+    for s in &workbook.sheets {
+        if s.name == new_name && s.id != sheet_id {
+            return Err("A sheet with this name already exists".to_string());
+        }
+    }
+
+    // Update the sheet name
+    {
+        let sheet = workbook
+            .get_sheet_by_id_mut(&sheet_id)
+            .ok_or_else(|| "Sheet not found".to_string())?;
+        sheet.name = new_name.clone();
+    }
+
+    // Update all cross-sheet references in all sheets
+    update_sheet_references(&mut workbook, &old_name, &new_name)?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reorder_sheets(new_order: Vec<String>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    // Validate that all sheet IDs are present and valid
+    if new_order.len() != workbook.sheets.len() {
+        return Err("Incorrect number of sheet IDs provided".to_string());
+    }
+
+    // Check that all sheet IDs exist
+    for sheet_id in &new_order {
+        if !workbook.sheets.iter().any(|s| s.id == *sheet_id) {
+            return Err(format!("Sheet with ID {} not found", sheet_id));
+        }
+    }
+
+    // Reorder the sheets
+    workbook.sheets.sort_by(|a, b| {
+        let pos_a = new_order.iter().position(|id| id == &a.id);
+        let pos_b = new_order.iter().position(|id| id == &b.id);
+        pos_a.cmp(&pos_b)
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn duplicate_sheet(sheet_id: String, new_name: Option<String>) -> Result<SheetMetadata, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let source_sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Generate a new ID and name for the duplicate
+    let new_sheet_id = format!("sheet_{}", workbook.sheets.len() + 1);
+    let new_sheet_name = if let Some(name) = new_name {
+        // Validate the provided name
+        if name.trim().is_empty() {
+            return Err("Sheet name cannot be empty".to_string());
+        }
+        
+        // Check for name conflicts
+        let mut unique_name = name.clone();
+        let mut counter = 1;
+        while workbook.sheets.iter().any(|s| s.name == unique_name) {
+            unique_name = format!("{} ({})", name, counter);
+            counter += 1;
+        }
+        unique_name
+    } else {
+        // Generate a default name based on the original sheet's name
+        let mut counter = 1;
+        let mut unique_name = format!("{} (Copy)", source_sheet.name);
+        while workbook.sheets.iter().any(|s| s.name == unique_name) {
+            unique_name = format!("{} (Copy {})", source_sheet.name, counter);
+            counter += 1;
+        }
+        unique_name
+    };
+
+    // Create a deep copy of the source sheet
+    let mut new_sheet = source_sheet.clone();
+    new_sheet.id = new_sheet_id.clone();
+    new_sheet.name = new_sheet_name.clone();
+
+    // Add the new sheet to the workbook
+    workbook.add_sheet(new_sheet);
+
+    // Return metadata for the new sheet
+    let new_sheet = workbook.get_sheet_by_id(&new_sheet_id).unwrap();
+    Ok(SheetMetadata {
+        id: new_sheet.id.clone(),
+        name: new_sheet.name.clone(),
+        row_count: new_sheet.row_count,
+        col_count: new_sheet.col_count,
+    })
+}
+
+#[tauri::command]
+pub fn hide_sheet(sheet_id: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    // Ensure at least one sheet remains visible
+    let visible_count = workbook.sheets.iter()
+        .filter(|s| !workbook.hidden_sheets.contains(&s.id))
+        .count();
+    
+    if visible_count <= 1 {
+        return Err("Cannot hide the last visible sheet".to_string());
+    }
+
+    let sheet_exists = workbook.sheets.iter().any(|s| s.id == sheet_id);
+    if !sheet_exists {
+        return Err("Sheet not found".to_string());
+    }
+
+    workbook.hidden_sheets.insert(sheet_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unhide_sheet(sheet_id: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet_exists = workbook.sheets.iter().any(|s| s.id == sheet_id);
+    if !sheet_exists {
+        return Err("Sheet not found".to_string());
+    }
+
+    workbook.hidden_sheets.remove(&sheet_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_sheet_tab_color(sheet_id: String, color: Option<String>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    sheet.tab_color = color;
+    Ok(())
+}
+
+// Helper function to update all cross-sheet references in formulas when a sheet is renamed
+fn update_sheet_references(workbook: &mut crate::data::Workbook, old_name: &str, new_name: &str) -> Result<(), String> {
+    for sheet in &mut workbook.sheets {
+        for (_, cell) in &mut sheet.cells {
+            if cell.is_formula {
+                // Check if the formula contains references to the old sheet name
+                let old_formula = cell.raw_value.clone();
+                let new_formula = update_formula_sheet_references(&old_formula, old_name, new_name);
+                
+                if old_formula != new_formula {
+                    // Re-parse the formula and update the cell
+                    let mut parser = crate::formula::parser::Parser::new(new_formula.clone());
+                    if let Ok(tokens) = parser.tokenize() {
+                        let mut evaluator = crate::formula::evaluator::Evaluator::new(tokens);
+                        if let Ok(ast) = evaluator.parse() {
+                            // Update the cell with the new formula
+                            let new_display_value = cell.display_value.clone(); // Keep old display value temporarily
+                            *cell = crate::data::Cell::new_formula(new_formula, ast, new_display_value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    // Also update named ranges that might reference the sheet
+    for (_, named_range) in &mut workbook.named_ranges {
+        if named_range.range.contains(&format!("{}!", old_name)) {
+            let new_range = named_range.range.replace(&format!("{}!", old_name), &format!("{}!", new_name));
+            named_range.range = new_range;
+        }
+    }
+    
+    Ok(())
+}
+
+// Helper function to update sheet references in a formula string
+fn update_formula_sheet_references(formula: &str, old_sheet_name: &str, new_sheet_name: &str) -> String {
+    let mut result = formula.to_string();
+    
+    // Replace "OldSheet!" with "NewSheet!"
+    result = result.replace(&format!("{}!", old_sheet_name), &format!("{}!", new_sheet_name));
+    
+    // Also handle quoted sheet names like 'Old Sheet Name'!A1
+    let old_quoted = format!("'{}'!", old_sheet_name);
+    let new_quoted = format!("'{}'!", new_sheet_name);
+    result = result.replace(&old_quoted, &new_quoted);
+    
+    result
+}
+
+#[tauri::command]
+pub fn save_workbook(file_path: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let dep_graph = data_store.dependency_graph.lock().map_err(|e| e.to_string())?;
+    
+    // Use the native format handler to save the workbook
+    NativeFormatHandler::save_native_format(&*workbook, &*dep_graph, &file_path)?;
+    
+    Ok(())
+}
+
+#[tauri::command]
+pub fn load_workbook(file_path: String) -> Result<(), String> {
+    // Use the native format handler to load the workbook
+    let (workbook_data, dep_graph_data) = NativeFormatHandler::load_native_format(&file_path)?;
+    
+    // Update the global data store with the loaded data
+    {
+        let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+        let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+        *workbook = workbook_data;
+    }
+    
+    {
+        let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+        let mut dep_graph = data_store.dependency_graph.lock().map_err(|e| e.to_string())?;
+        *dep_graph = dep_graph_data;
+    }
+    
+    Ok(())
+}
+
+#[tauri::command]
+pub fn autosave_workbook() -> Result<(), String> {
+    // Generate an autosave file path (this could be configurable)
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    
+    let autosave_path = format!("/tmp/nexus_sheets_autosave_{}.kss", timestamp);
+    
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let dep_graph = data_store.dependency_graph.lock().map_err(|e| e.to_string())?;
+    
+    // Use the native format handler to save the workbook
+    NativeFormatHandler::save_native_format(&*workbook, &*dep_graph, &autosave_path)?;
+    
+    Ok(())
+}
+
+#[tauri::command]
+pub fn import_from_file(file_path: String, file_type: String) -> Result<(), String> {
+    let workbook = match file_type.as_str() {
+        "excel" | "xlsx" | "xls" => import_export::import_excel(&file_path)?,
+        "csv" => import_export::import_csv(&file_path, None)?,
+        "kss" | "native" => {
+            let (workbook_data, _) = NativeFormatHandler::load_native_format(&file_path)?;
+            workbook_data
+        }
+        _ => return Err(format!("Unsupported file type: {}", file_type)),
+    };
+    
+    // Update the global data store with the imported data
+    {
+        let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+        let mut data_store_workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+        *data_store_workbook = workbook;
+    }
+    
+    // Note: For Excel/CSV imports, the dependency graph will need to be rebuilt
+    // For native format, dependency graph is already included
+    
+    Ok(())
+}
+
+#[tauri::command]
+pub fn export_to_file(file_path: String, file_type: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    match file_type.as_str() {
+        "excel" | "xlsx" => import_export::export_excel(&*workbook, &file_path)?,
+        "csv" => import_export::export_csv(&*workbook, &file_path, None)?,
+        "kss" | "native" => {
+            let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+            let dep_graph = data_store.dependency_graph.lock().map_err(|e| e.to_string())?;
+            NativeFormatHandler::save_native_format(&*workbook, &*dep_graph, &file_path)?;
+        }
+        _ => return Err(format!("Unsupported file type: {}", file_type)),
+    }
+    
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_version_history() -> Result<Vec<VersionInfo>, String> {
+    // For now, we'll use a default version manager path
+    // In a real implementation, this would be configurable
+    let version_manager = VersionManager::new("/tmp")?;
+    version_manager.list_versions()
+}
+
+// Array Formula and Spill Range Commands
+
+#[tauri::command]
+pub fn get_spill_ranges(
+    sheet_id: String
+) -> Result<Vec<crate::data::SpillRange>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    Ok(sheet.get_spill_ranges())
+}
+
+#[tauri::command]
+pub fn get_spill_range(
+    sheet_id: String,
+    source_row: usize,
+    source_col: usize
+) -> Result<Option<crate::data::SpillRange>, String> {
+    let binding = DATA_STORE.lock().unwrap();
+    let workbook = binding.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    Ok(sheet.get_spill_range(source_row, source_col))
+}
+
+#[tauri::command]
+pub fn is_cell_spilled(
+    sheet_id: String,
+    row: usize,
+    col: usize
+) -> Result<bool, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Check if this cell is part of any spill range (but not the source)
+    for (_, spill_range) in &sheet.spill_ranges {
+        if row >= spill_range.start_row && row <= spill_range.end_row &&
+           col >= spill_range.start_col && col <= spill_range.end_col &&
+           (row, col) != spill_range.source_cell {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+// Page Layout Commands
+
+#[tauri::command]
+pub fn set_page_orientation(sheet_id: String, orientation: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let orientation_enum = match orientation.as_str() {
+        "portrait" => crate::data::PageOrientation::Portrait,
+        "landscape" => crate::data::PageOrientation::Landscape,
+        _ => return Err("Invalid orientation. Use 'portrait' or 'landscape'".to_string()),
+    };
+
+    sheet.page_setup.orientation = orientation_enum;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_page_size(sheet_id: String, size_type: String, width: Option<f64>, height: Option<f64>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let size_enum = match size_type.as_str() {
+        "A3" => crate::data::PageSize::A3,
+        "A4" => crate::data::PageSize::A4,
+        "A5" => crate::data::PageSize::A5,
+        "Letter" => crate::data::PageSize::Letter,
+        "Legal" => crate::data::PageSize::Legal,
+        "Tabloid" => crate::data::PageSize::Tabloid,
+        "Custom" => {
+            if let (Some(w), Some(h)) = (width, height) {
+                crate::data::PageSize::Custom { width: w, height: h }
+            } else {
+                return Err("Custom page size requires both width and height parameters".to_string());
+            }
+        },
+        _ => return Err("Invalid page size. Use A3, A4, A5, Letter, Legal, Tabloid, or Custom".to_string()),
+    };
+
+    sheet.page_setup.size = size_enum;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_margins(sheet_id: String, top: Option<f64>, bottom: Option<f64>, left: Option<f64>, right: Option<f64>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let mut margins = sheet.page_setup.margins.clone();
+    if let Some(top_val) = top {
+        margins.top = top_val;
+    }
+    if let Some(bottom_val) = bottom {
+        margins.bottom = bottom_val;
+    }
+    if let Some(left_val) = left {
+        margins.left = left_val;
+    }
+    if let Some(right_val) = right {
+        margins.right = right_val;
+    }
+    
+    sheet.page_setup.margins = margins;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_header_footer(sheet_id: String, position: String, left: Option<String>, center: Option<String>, right: Option<String>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let header_footer = crate::data::HeaderFooter {
+        left_section: left.unwrap_or_default(),
+        center_section: center.unwrap_or_default(),
+        right_section: right.unwrap_or_default(),
+        font_size: None, // Could be added as parameter if needed
+        is_bold: false,  // Could be added as parameter if needed
+    };
+
+    match position.as_str() {
+        "header" => sheet.page_setup.header = header_footer,
+        "footer" => sheet.page_setup.footer = header_footer,
+        _ => return Err("Position must be 'header' or 'footer'".to_string()),
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_page_setup(sheet_id: String) -> Result<crate::data::PageSetup, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    Ok(sheet.page_setup.clone())
+}
+
+#[tauri::command]
+pub fn print_sheet(sheet_id: String) -> Result<(), String> {
+    // This command prepares the sheet for printing
+    // In a real application, this might trigger the browser's print functionality
+    // or generate print-ready content
+    
+    // We can at least validate that the sheet exists
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let _sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+    
+    // The actual printing would happen in the frontend
+    
+    Ok(())
+}
+
+// UI Enhancement Commands
+
+#[tauri::command]
+pub fn get_all_functions() -> Result<Vec<String>, String> {
+    let registry = crate::formula::functions::FunctionRegistry::new();
+    Ok(registry.get_all_function_names())
+}
+
+// Serializable structure to hold function information for UI
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct FunctionInfo {
+    pub name: String,
+    pub category: crate::formula::functions::FunctionCategory,
+    pub min_args: usize,
+    pub max_args: Option<usize>,
+}
+
+#[tauri::command]
+pub fn get_function_info(name: String) -> Result<Option<FunctionInfo>, String> {
+    let registry = crate::formula::functions::FunctionRegistry::new();
+    if let Some(info) = registry.get_function_info(&name) {
+        Ok(Some(FunctionInfo {
+            name: info.name.clone(),
+            category: info.category.clone(),
+            min_args: info.min_args,
+            max_args: info.max_args,
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub fn get_all_function_info() -> Result<Vec<FunctionInfo>, String> {
+    let registry = crate::formula::functions::FunctionRegistry::new();
+    let function_infos = registry.get_all_function_info();
+    Ok(function_infos
+        .into_iter()
+        .map(|info| FunctionInfo {
+            name: info.name,
+            category: info.category,
+            min_args: info.min_args,
+            max_args: info.max_args,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn get_functions_by_prefix(prefix: String) -> Result<Vec<String>, String> {
+    let registry = crate::formula::functions::FunctionRegistry::new();
+    Ok(registry.get_functions_by_prefix(&prefix))
+}
+
+#[tauri::command]
+pub fn get_cell_value_with_metadata(sheet_id: String, row: usize, col: usize) -> Result<CellValueWithMetadata, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    if let Some(cell) = sheet.cells.get(&(row, col)) {
+        Ok(CellValueWithMetadata {
+            value: cell.display_value.clone(),
+            is_formula: cell.is_formula,
+            raw_formula: if cell.is_formula { Some(cell.raw_value.clone()) } else { None },
+            format: cell.metadata.format.clone(),
+            formula_error: None,
+        })
+    } else {
+        Ok(CellValueWithMetadata {
+            value: String::new(),
+            is_formula: false,
+            raw_formula: None,
+            format: None,
+            formula_error: None,
+        })
+    }
+}
+
+#[tauri::command]
+pub fn get_sheet_status_info(sheet_id: String) -> Result<SheetStatusInfo, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    Ok(SheetStatusInfo {
+        name: sheet.name.clone(),
+        row_count: sheet.row_count,
+        col_count: sheet.col_count,
+        used_cell_count: sheet.cells.len(),
+        formula_cell_count: sheet.cells.values().filter(|cell| cell.is_formula).count(),
+        selected_ranges: vec![], // Would come from frontend state in a real implementation
+    })
+}
+
+// Additional structures for UI enhancements
+#[derive(serde::Serialize)]
+pub struct CellValueWithMetadata {
+    pub value: String,
+    pub is_formula: bool,
+    pub raw_formula: Option<String>,
+    pub format: Option<crate::data::CellFormat>,
+    pub formula_error: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct SheetStatusInfo {
+    pub name: String,
+    pub row_count: usize,
+    pub col_count: usize,
+    pub used_cell_count: usize,
+    pub formula_cell_count: usize,
+    pub selected_ranges: Vec<String>, // Example: ["A1:B2", "D5:F10"]
+}
+
+// Performance optimization commands
+
+#[tauri::command]
+pub fn clear_formula_cache() -> Result<(), String> {
+    DATA_STORE.lock().unwrap().formula_cache.clear();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_cache_stats() -> Result<(usize, String), String> {
+    let size = DATA_STORE.lock().unwrap().formula_cache.size();
+    Ok((size, format!("Cache contains {} entries", size)))
+}
+
+#[tauri::command]
+pub fn cache_formula_result(sheet_id: String, cell_ref: String, formula_args: Vec<String>, result: String) -> Result<(), String> {
+    use crate::formula::evaluator::CellValue;
+    
+    let cache_key = crate::data::FormulaCacheKey {
+        sheet_id,
+        cell_ref,
+        arguments: formula_args,
+    };
+    
+    // Convert string result to CellValue - in a real implementation, you'd properly deserialize
+    // For this example, we'll create a string value
+    let cell_value = CellValue::String(result);
+    
+    DATA_STORE.lock().unwrap().formula_cache.set(cache_key, cell_value);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_cached_formula_result(sheet_id: String, cell_ref: String, formula_args: Vec<String>) -> Result<Option<String>, String> {
+    let cache_key = crate::data::FormulaCacheKey {
+        sheet_id,
+        cell_ref,
+        arguments: formula_args,
+    };
+    
+    if let Some(result) = DATA_STORE.lock().unwrap().formula_cache.get(&cache_key) {
+        // Convert CellValue back to string
+        let result_str = match result {
+            crate::formula::evaluator::CellValue::String(s) => s,
+            crate::formula::evaluator::CellValue::Number(n) => n.to_string(),
+            crate::formula::evaluator::CellValue::Boolean(b) => b.to_string(),
+            crate::formula::evaluator::CellValue::Empty => String::new(),
+            crate::formula::evaluator::CellValue::Error(_) => "#ERROR!".to_string(),
+            crate::formula::evaluator::CellValue::Array(_) => "[ARRAY]".to_string(),
+        };
+        Ok(Some(result_str))
+    } else {
+        Ok(None)
+    }
+}
+
+// Accessibility Commands
+
+#[tauri::command]
+pub fn get_cell_accessibility_info(sheet_id: String, row: usize, col: usize) -> Result<AccessibilityInfo, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let cell_value = if let Some(cell) = sheet.cells.get(&(row, col)) {
+        cell.display_value.clone()
+    } else {
+        String::new()
+    };
+
+    // Calculate accessibility-friendly cell reference (e.g., "A1")  
+    let col_letter = col_to_letter(col);
+    let cell_ref = format!("{}{}", col_letter, row + 1); // 1-based indexing
+    
+    Ok(AccessibilityInfo {
+        cell_ref: cell_ref.clone(),
+        value: cell_value,
+        is_formula: sheet.cells.get(&(row, col)).map_or(false, |c| c.is_formula),
+        row,
+        col,
+        aria_label: format!("Cell {}, row {}, column {}: {}", 
+                          cell_ref, row + 1, col + 1, 
+                          if sheet.cells.get(&(row, col)).map_or(true, |c| c.display_value.is_empty()) {
+                              "empty".to_string()
+                          } else {
+                              sheet.cells.get(&(row, col)).map_or("empty".to_string(), |c| c.display_value.clone())
+                          }),
+    })
+}
+
+#[tauri::command]
+pub fn get_sheet_accessibility_summary(sheet_id: String) -> Result<SheetAccessibilitySummary, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let non_empty_cells = sheet.cells.values().filter(|c| !c.display_value.is_empty()).count();
+    let formula_cells = sheet.cells.values().filter(|c| c.is_formula).count();
+    
+    // Calculate used range
+    let mut max_row = 0;
+    let mut max_col = 0;
+    for (pos, _) in &sheet.cells {
+        if pos.0 > max_row { max_row = pos.0; }
+        if pos.1 > max_col { max_col = pos.1; }
+    }
+
+    Ok(SheetAccessibilitySummary {
+        sheet_name: sheet.name.clone(),
+        total_rows: sheet.row_count,
+        total_cols: sheet.col_count,
+        used_range_rows: max_row + 1,
+        used_range_cols: max_col + 1,
+        non_empty_cells,
+        formula_cells,
+        has_headers: false, // Would require explicit header detection
+        is_protected: sheet.protection.is_some(),
+    })
+}
+
+#[tauri::command]
+pub fn get_keyboard_navigation_help() -> Result<Vec<KeyboardShortcut>, String> {
+    // Return common keyboard shortcuts for accessibility
+    Ok(vec![
+        KeyboardShortcut { 
+            key: "Ctrl + Arrow Keys".to_string(), 
+            description: "Navigate between cells".to_string(),
+            category: "Navigation".to_string()
+        },
+        KeyboardShortcut { 
+            key: "F2".to_string(), 
+            description: "Edit current cell".to_string(),
+            category: "Editing".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Ctrl + Enter".to_string(), 
+            description: "Enter data and stay in current cell".to_string(),
+            category: "Editing".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Shift + F10".to_string(), 
+            description: "Open context menu for cell".to_string(),
+            category: "Menu".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Ctrl + Home".to_string(), 
+            description: "Go to cell A1".to_string(),
+            category: "Navigation".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Tab".to_string(), 
+            description: "Move to next cell".to_string(),
+            category: "Navigation".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Shift + Tab".to_string(), 
+            description: "Move to previous cell".to_string(),
+            category: "Navigation".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Ctrl + C".to_string(), 
+            description: "Copy selected cell(s)".to_string(),
+            category: "Data".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Ctrl + V".to_string(), 
+            description: "Paste to selected cell(s)".to_string(),
+            category: "Data".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Ctrl + Z".to_string(), 
+            description: "Undo last action".to_string(),
+            category: "Editing".to_string()
+        },
+        KeyboardShortcut { 
+            key: "Ctrl + Y".to_string(), 
+            description: "Redo last action".to_string(),
+            category: "Editing".to_string()
+        },
+    ])
+}
+
+#[tauri::command]
+pub fn set_accessibility_mode(enabled: bool) -> Result<(), String> {
+    // In a real implementation, this would store the accessibility preference
+    // For now, we'll just acknowledge the setting change
+    println!("Accessibility mode set to: {}", enabled);
+    Ok(())
+}
+
+// Helper function to convert column index to letter
+fn col_to_letter(col: usize) -> String {
+    let mut result = String::new();
+    let mut col = col + 1; // 1-indexed
+
+    while col > 0 {
+        col -= 1;
+        result.insert(0, (b'A' + (col % 26) as u8) as char);
+        col /= 26;
+    }
+
+    result
+}
+
+// Accessibility structures
+#[derive(serde::Serialize)]
+pub struct AccessibilityInfo {
+    pub cell_ref: String,      // e.g. "A1"
+    pub value: String,         // The current cell value
+    pub is_formula: bool,      // Whether the cell contains a formula
+    pub row: usize,
+    pub col: usize,
+    pub aria_label: String,    // Full ARIA label for screen readers
+}
+
+#[derive(serde::Serialize)]
+pub struct SheetAccessibilitySummary {
+    pub sheet_name: String,
+    pub total_rows: usize,
+    pub total_cols: usize,
+    pub used_range_rows: usize,
+    pub used_range_cols: usize,
+    pub non_empty_cells: usize,
+    pub formula_cells: usize,
+    pub has_headers: bool,
+    pub is_protected: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct KeyboardShortcut {
+    pub key: String,
+    pub description: String,
+    pub category: String,
+}
+
+// Enhanced Hyperlink commands with styling and tooltip support
+
+#[tauri::command]
+pub fn get_cell_hyperlink_with_styling(sheet_id: String, row: usize, col: usize) -> Result<Option<crate::data::HyperlinkWithStyling>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Get the cell and check for hyperlink
+    if let Some(cell) = sheet.cells.get(&(row, col)) {
+        if let Some(hyperlink) = &cell.metadata.hyperlink {
+            // Return the hyperlink with styling information for UI
+            Ok(Some(crate::data::HyperlinkWithStyling {
+                url: String::new(), // Use an appropriate field from hyperlink or set a default
+                display_text: if let Some(text) = &hyperlink.display_text {
+                    if !text.is_empty() {
+                        text.clone()
+                    } else {
+                        cell.display_value.clone()
+                    }
+                } else {
+                    cell.display_value.clone()
+                },
+                tooltip: hyperlink.tooltip.clone().unwrap_or_else(|| "Link".to_string()),
+                styling: crate::data::HyperlinkStyling {
+                    color: "#0000FF".to_string(), // Blue
+                    underline: true,
+                    is_visited: false, // Would track this in a real implementation
+                },
+            }))
+        } else {
+            Ok(None)
+        }
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub fn get_hyperlinks_in_range(sheet_id: String, start_row: usize, start_col: usize, end_row: usize, end_col: usize) -> Result<Vec<crate::data::CellHyperlinkLocation>, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let mut hyperlinks = Vec::new();
+    
+    for row in start_row..=end_row {
+        for col in start_col..=end_col {
+            if let Some(cell) = sheet.cells.get(&(row, col)) {
+                if let Some(hyperlink) = &cell.metadata.hyperlink {
+                    hyperlinks.push(crate::data::CellHyperlinkLocation {
+                        row,
+                        col,
+                        url: String::new(), // Use an appropriate field from hyperlink or set a default
+                        display_text: if let Some(text) = &hyperlink.display_text {
+                            if !text.is_empty() {
+                                text.clone()
+                            } else {
+                                cell.display_value.clone()
+                            }
+                        } else {
+                            cell.display_value.clone()
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(hyperlinks)
+}

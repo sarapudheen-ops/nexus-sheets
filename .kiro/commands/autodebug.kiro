@@ -1,0 +1,17 @@
+{
+  "command": "autodebug",
+  "description": "Automated debugging setup for Nexus Sheets",
+  "execution": {
+    "type": "shell",
+    "script": "../.kiro/automate-debug.sh",
+    "workingDirectory": "."
+  },
+  "autoStart": true,
+  "autoDebug": true,
+  "autoDevTools": true,
+  "dependencies": {
+    "check": true,
+    "install": true,
+    "typescript": true
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "command": "autobuild",
+  "description": "Automated build process for Nexus Sheets application",
+  "execution": {
+    "type": "shell",
+    "script": "../.kiro/automate-build.sh",
+    "workingDirectory": "."
+  },
+  "dependencies": {
+    "check": true,
+    "install": true,
+    "typescript": true,
+    "test": true
+  },
+  "output": {
+    "directory": "src-tauri/target/release/bundle",
+    "artifact": "auto-built-app"
+  }
+}

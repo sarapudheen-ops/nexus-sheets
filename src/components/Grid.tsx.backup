@@ -1,0 +1,3624 @@
+import { useState, useEffect, useCallback, useRef } from "react";
+import { invoke } from "@tauri-apps/api/tauri";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import Sparkline from "./Sparkline";
+import { CellData, CellFormat, ConditionalFormatResult, ValidationConfig, Comment, FreezePane, Hyperlink, Sparkline as SparklineType, CellSelection } from "../types";
+import HyperlinkDialog from "./HyperlinkDialog";
+
+// Define the props interface for the Grid component
+interface GridProps {
+  sheetId: string;
+  onCellSelect?: (row: number, col: number, value: string, formula?: string, isFormula?: boolean) => void;
+}
+
+// Define grid constants
+const TOTAL_ROWS = 1000; // Total number of rows
+const TOTAL_COLS = 50;   // Total number of columns
+const ROW_HEIGHT = 25;   // Height of each row in pixels
+const COLUMN_WIDTH = 100; // Width of each column in pixels
+const HEADER_HEIGHT = 30; // Height of column header in pixels
+const ROW_HEADER_WIDTH = 50; // Width of row header in pixels
+
+interface CellInfo {
+  value: string;
+  formula?: string;
+  isFormula: boolean;
+  format?: CellFormat;
+  conditionalFormat?: ConditionalFormatResult;
+  validation?: ValidationConfig;
+  comment?: Comment;
+  hyperlink?: Hyperlink;
+  sparkline?: SparklineType;
+  locked?: boolean;
+}
+
+export default function Grid({ sheetId, onCellSelect }: GridProps) {
+  const [cells, setCells] = useState<Map<string, CellInfo>>(new Map());
+  const [editingCell, setEditingCell] = useState<string | null>(null);
+  const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
+  const [selectedRange, setSelectedRange] = useState<{ startRow: number; startCol: number; endRow: number; endCol: number } | null>(null);
+  const [selection, setSelection] = useState<CellSelection>({ type: 'single', cell: { row: 0, col: 0 } });
+  const [clipboardRange, setClipboardRange] = useState<{ startRow: number; startCol: number; endRow: number; endCol: number; isCut: boolean } | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [inputMessage, setInputMessage] = useState<string | null>(null);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [showSortMenu, setShowSortMenu] = useState<number | null>(null);
+  const [showFilterMenu, setShowFilterMenu] = useState<number | null>(null);
+  const [filteredRows, setFilteredRows] = useState<Set<number>>(new Set());
+  const [showRowContextMenu, setShowRowContextMenu] = useState<{ row: number; x: number; y: number } | null>(null);
+  const [showColumnContextMenu, setShowColumnContextMenu] = useState<{ col: number; x: number; y: number } | null>(null);
+  const [showCellContextMenu, setShowCellContextMenu] = useState<{ row: number; col: number; x: number; y: number } | null>(null);
+  const [hiddenRows, setHiddenRows] = useState<Set<number>>(new Set());
+  const [hiddenColumns, setHiddenColumns] = useState<Set<number>>(new Set());
+  const [columnWidths, setColumnWidths] = useState<Map<number, number>>(new Map());
+  const [rowHeights, setRowHeights] = useState<Map<number, number>>(new Map());
+  const [resizingColumn, setResizingColumn] = useState<number | null>(null);
+  const [resizingRow, setResizingRow] = useState<number | null>(null);
+  const [resizeStartX, setResizeStartX] = useState<number>(0);
+  const [resizeStartY, setResizeStartY] = useState<number>(0);
+  const [resizeStartWidth, setResizeStartWidth] = useState<number>(0);
+  const [resizeStartHeight, setResizeStartHeight] = useState<number>(0);
+  const [showCommentDialog, setShowCommentDialog] = useState(false);
+  const [commentDialogCell, setCommentDialogCell] = useState<{ row: number; col: number } | null>(null);
+  const [commentContent, setCommentContent] = useState<string>("");
+  const [hoveredComment, setHoveredComment] = useState<{ row: number; col: number; comment: Comment } | null>(null);
+  const [freezePanes, setFreezePanes] = useState<FreezePane | null>(null);
+  const [isHyperlinkDialogOpen, setIsHyperlinkDialogOpen] = useState(false);
+  const [hyperlinkDialogCell, setHyperlinkDialogCell] = useState<{ row: number; col: number } | null>(null);
+  const [sparklineData, setSparklineData] = useState<Map<string, number[]>>(new Map());
+  const [lockedCells, setLockedCells] = useState<Set<string>>(new Set());
+  // Drag selection state
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState<{ row: number; col: number } | null>(null);
+  const [showFillOptions, setShowFillOptions] = useState<{ x: number; y: number; range: { startRow: number; startCol: number; endRow: number; endCol: number }; direction: "down" | "right" } | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+  const rowContextMenuRef = useRef<HTMLDivElement>(null);
+  const columnContextMenuRef = useRef<HTMLDivElement>(null);
+  const cellContextMenuRef = useRef<HTMLDivElement>(null);
+  const commentDialogRef = useRef<HTMLDivElement>(null);
+  const fillOptionsRef = useRef<HTMLDivElement>(null);
+
+  // Load freeze panes configuration
+  useEffect(() => {
+    const loadFreezePanes = async () => {
+      try {
+        const freezeConfig = await invoke<FreezePane | null>(
+          "get_freeze_panes",
+          { sheetId }
+        );
+        setFreezePanes(freezeConfig);
+      } catch (error) {
+        console.warn("Failed to load freeze panes:", error);
+      }
+    };
+    
+    loadFreezePanes();
+  }, [sheetId]);
+
+  // Global mouse up handler to stop dragging
+  useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      if (isDragging) {
+        setIsDragging(false);
+        setDragStart(null);
+      }
+    };
+
+    document.addEventListener('mouseup', handleGlobalMouseUp);
+
+    return () => {
+      document.removeEventListener('mouseup', handleGlobalMouseUp);
+    };
+  }, [isDragging]);
+  
+  // Close fill options when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (fillOptionsRef.current && !fillOptionsRef.current.contains(event.target as Node)) {
+        setShowFillOptions(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const loadData = useCallback(
+    async (startRow: number, endRow: number) => {
+      try {
+        const data = await invoke<CellData[]>("get_sheet_data", {
+          sheetId,
+          startRow,
+          endRow,
+        });
+
+        const newCells = new Map(cells);
+        
+        // Load cell data, conditional formatting, and validation
+        for (const cell of data) {
+          const key = `${cell.row}-${cell.col}`;
+          
+          // Get conditional formatting for this cell
+          let conditionalFormat: ConditionalFormatResult | undefined;
+          try {
+            conditionalFormat = await invoke<ConditionalFormatResult | null>(
+              "evaluate_cell_conditional_format",
+              {
+                sheetId,
+                row: cell.row,
+                col: cell.col,
+              }
+            ) || undefined;
+          } catch (error) {
+            // Conditional formatting evaluation failed, continue without it
+            console.warn("Failed to evaluate conditional format:", error);
+          }
+          
+          // Get validation config for this cell
+          let validation: ValidationConfig | undefined;
+          try {
+            validation = await invoke<ValidationConfig | null>(
+              "get_cell_validation",
+              {
+                sheetId,
+                row: cell.row,
+                col: cell.col,
+              }
+            ) || undefined;
+          } catch (error) {
+            console.warn("Failed to get validation:", error);
+          }
+          
+          // Get comment for this cell
+          let comment: Comment | undefined;
+          try {
+            comment = await invoke<Comment | null>(
+              "get_comment",
+              {
+                sheetId,
+                row: cell.row,
+                col: cell.col,
+              }
+            ) || undefined;
+          } catch (error) {
+            console.warn("Failed to get comment:", error);
+          }
+          
+          // Get cell locked status
+          let locked: boolean | undefined;
+          try {
+            // We'll fetch locked status separately since we don't want to call it for every cell
+            // during initial load for performance reasons
+            locked = undefined; // We'll handle this differently
+          } catch (error) {
+            console.warn("Failed to get cell locked status:", error);
+          }
+
+          if (cell.sparkline) {
+            try {
+                const sData = await invoke<number[]>("get_sparkline_data", {
+                    sheetId,
+                    dataRange: cell.sparkline.data_range,
+                });
+                const newSparklineData = new Map(sparklineData);
+                newSparklineData.set(key, sData);
+                setSparklineData(newSparklineData);
+            } catch (error) {
+                console.warn("Failed to get sparkline data:", error);
+            }
+          }
+
+          newCells.set(key, {
+            value: cell.value,
+            formula: cell.formula,
+            isFormula: cell.is_formula,
+            format: cell.format,
+            conditionalFormat,
+            validation,
+            comment,
+            hyperlink: cell.hyperlink,
+            sparkline: cell.sparkline,
+            locked,
+          });
+        }
+        
+        setCells(newCells);
+      } catch (error) {
+        console.error("Failed to load data:", error);
+      }
+    },
+    [sheetId]
+  );
+
+  const rowVirtualizer = useVirtualizer({
+    count: TOTAL_ROWS,
+    getScrollElement: () => document.querySelector(".virtual-grid"),
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+
+  // Debounce data loading to avoid excessive API calls during rapid scrolling
+  useEffect(() => {
+    const visibleRows = rowVirtualizer.getVirtualItems();
+    if (visibleRows.length > 0) {
+      const start = visibleRows[0].index;
+      const end = visibleRows[visibleRows.length - 1].index;
+      
+      // Create a debounced version of loadData
+      const timeoutId = setTimeout(() => {
+        loadData(start, end);
+      }, 100); // 100ms debounce
+
+      // Cleanup function to cancel the timeout if the effect runs again quickly
+      return () => clearTimeout(timeoutId);
+    }
+  }, [rowVirtualizer.getVirtualItems(), loadData]);
+
+  // Close menus when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(event.target as Node)) {
+        setShowSortMenu(null);
+      }
+      if (filterMenuRef.current && !filterMenuRef.current.contains(event.target as Node)) {
+        setShowFilterMenu(null);
+      }
+      if (rowContextMenuRef.current && !rowContextMenuRef.current.contains(event.target as Node)) {
+        setShowRowContextMenu(null);
+      }
+      if (columnContextMenuRef.current && !columnContextMenuRef.current.contains(event.target as Node)) {
+        setShowColumnContextMenu(null);
+      }
+      if (cellContextMenuRef.current && !cellContextMenuRef.current.contains(event.target as Node)) {
+        setShowCellContextMenu(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  // ... (rest of the component)
+
+  return (
+    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+      {/* ... (other JSX) */}
+
+      {showCellContextMenu && (
+        <div
+          ref={cellContextMenuRef}
+          style={{
+            position: "fixed",
+            top: `${showCellContextMenu.y}px`,
+            left: `${showCellContextMenu.x}px`,
+            backgroundColor: "#2a2a2a",
+            border: "1px solid #444",
+            borderRadius: "4px",
+            padding: "4px 0",
+            zIndex: 1000,
+            minWidth: "150px",
+          }}
+        >
+          <div
+            onClick={() => {
+              setHyperlinkDialogCell({ row: showCellContextMenu.row, col: showCellContextMenu.col });
+              setIsHyperlinkDialogOpen(true);
+              setShowCellContextMenu(null);
+            }}
+            style={{
+              padding: "8px 12px",
+              cursor: "pointer",
+              fontSize: "13px",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Edit Hyperlink
+          </div>
+        </div>
+      )}
+
+      {isHyperlinkDialogOpen && hyperlinkDialogCell && (
+        <HyperlinkDialog
+          isOpen={isHyperlinkDialogOpen}
+          onClose={() => setIsHyperlinkDialogOpen(false)}
+          sheetId={sheetId}
+          row={hyperlinkDialogCell.row}
+          col={hyperlinkDialogCell.col}
+        />
+      )}
+
+      {/* ... (rest of the JSX) */}
+    </div>
+  );
+}
+
+  // Keyboard navigation and shortcuts
+  useEffect(() => {
+    const handleKeyDown = async (e: KeyboardEvent) => {
+      // Only handle shortcuts when not editing a cell
+      if (editingCell) return;
+
+      // Arrow key navigation
+      if (selectedCell) {
+        let newRow = selectedCell.row;
+        let newCol = selectedCell.col;
+
+        switch (e.key) {
+          case "ArrowUp":
+            e.preventDefault();
+            newRow = Math.max(0, selectedCell.row - 1);
+            break;
+          case "ArrowDown":
+            e.preventDefault();
+            newRow = Math.min(TOTAL_ROWS - 1, selectedCell.row + 1);
+            break;
+          case "ArrowLeft":
+            e.preventDefault();
+            newCol = Math.max(0, selectedCell.col - 1);
+            break;
+          case "ArrowRight":
+            e.preventDefault();
+            newCol = Math.min(TOTAL_COLS - 1, selectedCell.col + 1);
+            break;
+          case "Tab":
+            e.preventDefault();
+            if (e.shiftKey) {
+              // Shift+Tab moves left
+              newCol = Math.max(0, selectedCell.col - 1);
+            } else {
+              // Tab moves right
+              newCol = Math.min(TOTAL_COLS - 1, selectedCell.col + 1);
+            }
+            break;
+          case "Enter":
+            e.preventDefault();
+            if (e.shiftKey) {
+              // Shift+Enter moves up
+              newRow = Math.max(0, selectedCell.row - 1);
+            } else {
+              // Enter moves down
+              newRow = Math.min(TOTAL_ROWS - 1, selectedCell.row + 1);
+            }
+            break;
+          case "F2":
+            e.preventDefault();
+            // Enter edit mode
+            setEditingCell(`${selectedCell.row}-${selectedCell.col}`);
+            return;
+          case "Delete":
+            e.preventDefault();
+            // Clear cell contents
+            if (selectedCell) {
+              // Update the cell with empty value
+              updateCell(selectedCell.row, selectedCell.col, "");
+            }
+            return;
+          case "d":
+          case "D":
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              // Ctrl+D to fill down
+              if (selectedRange) {
+                // Fill down from the top part of the range to the bottom
+                handleFillDown(selectedRange);
+              } else if (selectedCell) {
+                // If no range is selected, fill down from current cell to the row below
+                const range = {
+                  startRow: selectedCell.row,
+                  startCol: selectedCell.col,
+                  endRow: selectedCell.row + 1,
+                  endCol: selectedCell.col
+                };
+                handleFillDown(range);
+              }
+            }
+            return;
+          case "r":
+          case "R":
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              // Ctrl+R to fill right
+              if (selectedRange) {
+                // Fill right from the left part of the range to the right
+                handleFillRight(selectedRange);
+              } else if (selectedCell) {
+                // If no range is selected, fill right from current cell to the column to the right
+                const range = {
+                  startRow: selectedCell.row,
+                  startCol: selectedCell.col,
+                  endRow: selectedCell.row,
+                  endCol: selectedCell.col + 1
+                };
+                handleFillRight(range);
+              }
+            }
+            return;
+          case "End":
+            if (e.ctrlKey || e.metaKey) {
+              // Ctrl+End goes to bottom-right of data
+              e.preventDefault();
+              newRow = TOTAL_ROWS - 1;
+              newCol = TOTAL_COLS - 1;
+            } else if (e.shiftKey) {
+              // Shift+End - extend selection to end of row
+              e.preventDefault();
+              if (selectedRange) {
+                setSelectedRange({
+                  ...selectedRange,
+                  endCol: TOTAL_COLS - 1
+                });
+              } else if (selectedCell) {
+                setSelectedRange({
+                  startRow: selectedCell.row,
+                  startCol: selectedCell.col,
+                  endRow: selectedCell.row,
+                  endCol: TOTAL_COLS - 1
+                });
+              }
+            } else {
+              // End key - go to end of row
+              e.preventDefault();
+              newCol = TOTAL_COLS - 1;
+            }
+            break;
+          case "Home":
+            if (e.ctrlKey || e.metaKey) {
+              // Ctrl+Home goes to A1
+              e.preventDefault();
+              newRow = 0;
+              newCol = 0;
+            } else if (e.shiftKey) {
+              // Shift+Home - extend selection to beginning of row
+              e.preventDefault();
+              if (selectedRange) {
+                setSelectedRange({
+                  ...selectedRange,
+                  endCol: 0
+                });
+              } else if (selectedCell) {
+                setSelectedRange({
+                  startRow: selectedCell.row,
+                  startCol: selectedCell.col,
+                  endRow: selectedCell.row,
+                  endCol: 0
+                });
+              }
+            } else {
+              // Home key - go to beginning of row
+              e.preventDefault();
+              newCol = 0;
+            }
+            break;
+          case "a":
+          case "A":
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              // Ctrl+A to select all cells
+              setSelectedRange({ 
+                startRow: 0, 
+                startCol: 0, 
+                endRow: TOTAL_ROWS - 1, 
+                endCol: TOTAL_COLS - 1 
+              });
+              return;
+            }
+            break;
+          case "b":
+          case "B":
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              // Ctrl+B for bold formatting
+              await toggleBoldFormat();
+              return;
+            }
+            break;
+          case "i":
+          case "I":
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              // Ctrl+I for italic formatting
+              await toggleItalicFormat();
+              return;
+            }
+            break;
+          case "u":
+          case "U":
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              // Ctrl+U for underline formatting
+              await toggleUnderlineFormat();
+              return;
+            }
+            break;
+          case " ":
+            // Space bar - if on row/column header, might select entire row/column
+            if (e.ctrlKey || e.metaKey) {
+              // Could use this for special selection operations in the future
+            }
+            break;
+          case "PageUp":
+            e.preventDefault();
+            // Move up by approximately the viewport height (about 10 rows as default, but can adjust)
+            // For a more precise implementation, we'd calculate the actual visible rows
+            const pageUpRow = Math.max(0, selectedCell.row - 10);
+            newRow = pageUpRow;
+            // Scroll to bring the new selection into view
+            rowVirtualizer.scrollToIndex(pageUpRow, { align: "start" });
+            break;
+          case "PageDown":
+            e.preventDefault();
+            // Move down by approximately the viewport height (about 10 rows as default, but can adjust)
+            const pageDownRow = Math.min(TOTAL_ROWS - 1, selectedCell.row + 10);
+            newRow = pageDownRow;
+            // Scroll to bring the new selection into view
+            rowVirtualizer.scrollToIndex(pageDownRow, { align: "end" });
+            break;
+        }
+
+        // Handle arrow keys for navigation and Ctrl+Arrow for data boundaries
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          // Find the actual data boundaries
+          switch (e.key) {
+            case "ArrowUp":
+              // Find the first non-empty cell above, if none found, go to top row
+              let foundUp = false;
+              for (let r = selectedCell.row - 1; r >= 0; r--) {
+                const cellKey = `${r}-${selectedCell.col}`;
+                const cell = cells.get(cellKey);
+                if (cell && cell.value && cell.value.trim() !== "") {
+                  newRow = r;
+                  foundUp = true;
+                  break;
+                }
+              }
+              if (!foundUp) newRow = 0;
+              break;
+            case "ArrowDown":
+              // Find the first non-empty cell below, if none found, go to bottom row
+              let foundDown = false;
+              for (let r = selectedCell.row + 1; r < TOTAL_ROWS; r++) {
+                const cellKey = `${r}-${selectedCell.col}`;
+                const cell = cells.get(cellKey);
+                if (cell && cell.value && cell.value.trim() !== "") {
+                  newRow = r;
+                  foundDown = true;
+                  break;
+                }
+              }
+              if (!foundDown) newRow = TOTAL_ROWS - 1;
+              break;
+            case "ArrowLeft":
+              // Find the first non-empty cell to the left, if none found, go to column A
+              let foundLeft = false;
+              for (let c = selectedCell.col - 1; c >= 0; c--) {
+                const cellKey = `${selectedCell.row}-${c}`;
+                const cell = cells.get(cellKey);
+                if (cell && cell.value && cell.value.trim() !== "") {
+                  newCol = c;
+                  foundLeft = true;
+                  break;
+                }
+              }
+              if (!foundLeft) newCol = 0;
+              break;
+            case "ArrowRight":
+              // Find the first non-empty cell to the right, if none found, go to last column
+              let foundRight = false;
+              for (let c = selectedCell.col + 1; c < TOTAL_COLS; c++) {
+                const cellKey = `${selectedCell.row}-${c}`;
+                const cell = cells.get(cellKey);
+                if (cell && cell.value && cell.value.trim() !== "") {
+                  newCol = c;
+                  foundRight = true;
+                  break;
+                }
+              }
+              if (!foundRight) newCol = TOTAL_COLS - 1;
+              break;
+          }
+        }
+
+        // Update selected cell
+        if (newRow !== selectedCell.row || newCol !== selectedCell.col) {
+          setSelectedCell({ row: newRow, col: newCol });
+          // Ensure the new cell is visible in the virtualized view
+          rowVirtualizer.scrollToIndex(newRow, { align: "auto" });
+        }
+      }
+
+      // Handle clipboard operations
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === "c") {
+          // Copy
+          e.preventDefault();
+          await handleCopy();
+        } else if (e.key === "x") {
+          // Cut
+          e.preventDefault();
+          await handleCut();
+        } else if (e.key === "v") {
+          // Paste
+          e.preventDefault();
+          await handlePaste();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [editingCell, selectedCell, selectedRange, rowVirtualizer]);
+
+  // Helper functions for formatting
+  const toggleBoldFormat = async () => {
+    if (!selectedCell) return;
+    
+    try {
+      // Get current format
+      const currentFormat = await invoke<any>("get_cell_format", {
+        sheetId,
+        row: selectedCell.row,
+        col: selectedCell.col,
+      });
+      
+      // Toggle bold
+      const newFormat = {
+        ...currentFormat,
+        text_format: {
+          ...currentFormat?.text_format,
+          bold: !(currentFormat?.text_format?.bold ?? false),
+        }
+      };
+      
+      await invoke("format_cell", {
+        sheetId,
+        row: selectedCell.row,
+        col: selectedCell.col,
+        format: newFormat,
+      });
+      return newFormat;
+    } catch (error) {
+      console.error("Failed to toggle bold:", error);
+    }
+  };
+
+  const toggleItalicFormat = async () => {
+    if (!selectedCell) return;
+    
+    try {
+      // Get current format
+      const currentFormat = await invoke<any>("get_cell_format", {
+        sheetId,
+        row: selectedCell.row,
+        col: selectedCell.col,
+      });
+      
+      // Toggle italic
+      const newFormat = {
+        ...currentFormat,
+        text_format: {
+          ...currentFormat?.text_format,
+          italic: !(currentFormat?.text_format?.italic ?? false),
+        }
+      };
+      
+      await invoke("format_cell", {
+        sheetId,
+        row: selectedCell.row,
+        col: selectedCell.col,
+        format: newFormat,
+      });
+    } catch (error) {
+      console.error("Failed to toggle italic:", error);
+    }
+  };
+
+  const toggleUnderlineFormat = async () => {
+    if (!selectedCell) return;
+    
+    try {
+      // Get current format
+      const currentFormat = await invoke<any>("get_cell_format", {
+        sheetId,
+        row: selectedCell.row,
+        col: selectedCell.col,
+      });
+      
+      // Toggle underline
+      const newFormat = {
+        ...currentFormat,
+        text_format: {
+          ...currentFormat?.text_format,
+          underline: !(currentFormat?.text_format?.underline ?? false),
+        }
+      };
+      
+      await invoke("format_cell", {
+        sheetId,
+        row: selectedCell.row,
+        col: selectedCell.col,
+        format: newFormat,
+      });
+    } catch (error) {
+      console.error("Failed to toggle underline:", error);
+    }
+  };
+
+  const handleHyperlinkClick = async (e: React.MouseEvent, hyperlink: Hyperlink) => {
+    e.preventDefault();
+    
+    // Determine the URL based on the link type
+    let url = '';
+    if (hyperlink.link_type.Url) {
+      url = hyperlink.link_type.Url;
+    } else if (hyperlink.link_type.Email) {
+      url = hyperlink.link_type.Email;
+      if (!url.startsWith('mailto:')) {
+        url = `mailto:${url}`;
+      }
+    } else if (hyperlink.link_type.CellReference) {
+      // Handle cell reference navigation - this would require sheet navigation
+      const ref = hyperlink.link_type.CellReference;
+      if (ref.includes('!')) {
+        const [sheetName, cellRef] = ref.split('!');
+        // Navigate to the specified sheet and cell
+        // This implementation would need to interact with the parent app to change sheets
+        console.log(`Navigate to sheet: ${sheetName}, cell: ${cellRef}`);
+        // For now, just show an alert
+        alert(`Navigate to sheet: ${sheetName}, cell: ${cellRef}`);
+      } else {
+        // Navigate to cell in same sheet
+        console.log(`Navigate to cell: ${ref}`);
+        alert(`Navigate to cell: ${ref}`);
+      }
+      return;
+    } else if (hyperlink.link_type.SheetReference) {
+      // Navigate to a specific sheet
+      const sheetName = hyperlink.link_type.SheetReference;
+      console.log(`Navigate to sheet: ${sheetName}`);
+      alert(`Navigate to sheet: ${sheetName}`);
+      return;
+    } else {
+      console.error('Unknown hyperlink type');
+      return;
+    }
+
+    // For URL and email links, open in a new tab
+    if (url.startsWith('http') || url.startsWith('mailto:')) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleHyperlinkHover = (e: React.MouseEvent, hyperlink: Hyperlink) => {
+    // Set the title attribute for the tooltip
+    e.currentTarget.title = hyperlink.tooltip || getHyperlinkTooltip(hyperlink);
+  };
+
+  // Helper function to generate tooltip for hyperlinks
+  const getHyperlinkTooltip = (hyperlink: Hyperlink): string => {
+    if (hyperlink.tooltip) {
+      return hyperlink.tooltip;
+    }
+
+    // Generate appropriate tooltip based on link type
+    if ('Url' in hyperlink.link_type) {
+      return `Link to: ${hyperlink.link_type.Url}`;
+    } else if ('Email' in hyperlink.link_type) {
+      return `Email: ${hyperlink.link_type.Email}`;
+    } else if ('CellReference' in hyperlink.link_type) {
+      return `Go to: ${hyperlink.link_type.CellReference}`;
+    } else if ('SheetReference' in hyperlink.link_type) {
+      return `Switch to sheet: ${hyperlink.link_type.SheetReference}`;
+    }
+
+    return 'Click to follow hyperlink';
+  };
+
+  const handleFillDown = async (range: { startRow: number; startCol: number; endRow: number; endCol: number }) => {
+    try {
+      await invoke("fill_range", {
+        sheetId,
+        startRow: range.startRow,
+        startCol: range.startCol,
+        endRow: range.endRow,
+        endCol: range.endCol,
+        fillDirection: "down",
+        fillType: "series"
+      });
+
+      // Reload data to reflect changes
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = Math.max(0, Math.min(range.startRow, visibleRows[0].index));
+        const end = Math.min(TOTAL_ROWS - 1, Math.max(range.endRow, visibleRows[visibleRows.length - 1].index));
+        await loadData(start, end);
+      }
+      
+      // Show fill options menu at the bottom-right of the filled range
+      // Calculate position based on the last filled cell
+      const lastCellX = (range.endCol + 1) * (columnWidths.get(range.endCol) || COLUMN_WIDTH) + ROW_HEADER_WIDTH;
+      const lastCellY = rowVirtualizer.getOffsetForIndex(range.endRow) + HEADER_HEIGHT + (ROW_HEIGHT * 2); // approx position
+      
+      setShowFillOptions({
+        x: lastCellX,
+        y: lastCellY,
+        range,
+        direction: "down"
+      });
+    } catch (error) {
+      console.error("Failed to fill down:", error);
+    }
+  };
+
+  const handleFillRight = async (range: { startRow: number; startCol: number; endRow: number; endCol: number }) => {
+    try {
+      await invoke("fill_range", {
+        sheetId,
+        startRow: range.startRow,
+        startCol: range.startCol,
+        endRow: range.endRow,
+        endCol: range.endCol,
+        fillDirection: "right",
+        fillType: "series"
+      });
+
+      // Reload data to reflect changes
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = Math.max(0, visibleRows[0].index);
+        const end = Math.min(TOTAL_ROWS - 1, visibleRows[visibleRows.length - 1].index);
+        await loadData(start, end);
+      }
+      
+      // Show fill options menu at the bottom-right of the filled range
+      // Calculate position based on the last filled cell
+      const lastCellX = (range.endCol + 1) * (columnWidths.get(range.endCol) || COLUMN_WIDTH) + ROW_HEADER_WIDTH;
+      const lastCellY = rowVirtualizer.getOffsetForIndex(range.endRow) + HEADER_HEIGHT + (ROW_HEIGHT * 2); // approx position
+      
+      setShowFillOptions({
+        x: lastCellX,
+        y: lastCellY,
+        range,
+        direction: "right"
+      });
+    } catch (error) {
+      console.error("Failed to fill right:", error);
+    }
+  };
+  
+  const handleFillDownWithFillType = async (range: { startRow: number; startCol: number; endRow: number; endCol: number }, fillType: string) => {
+    try {
+      await invoke("fill_range", {
+        sheetId,
+        startRow: range.startRow,
+        startCol: range.startCol,
+        endRow: range.endRow,
+        endCol: range.endCol,
+        fillDirection: "down",
+        fillType
+      });
+
+      // Reload data to reflect changes
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = Math.max(0, Math.min(range.startRow, visibleRows[0].index));
+        const end = Math.min(TOTAL_ROWS - 1, Math.max(range.endRow, visibleRows[visibleRows.length - 1].index));
+        await loadData(start, end);
+      }
+    } catch (error) {
+      console.error("Failed to fill down with type:", error);
+    }
+  };
+  
+  const handleFillRightWithFillType = async (range: { startRow: number; startCol: number; endRow: number; endCol: number }, fillType: string) => {
+    try {
+      await invoke("fill_range", {
+        sheetId,
+        startRow: range.startRow,
+        startCol: range.startCol,
+        endRow: range.endRow,
+        endCol: range.endCol,
+        fillDirection: "right",
+        fillType
+      });
+
+      // Reload data to reflect changes
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = Math.max(0, visibleRows[0].index);
+        const end = Math.min(TOTAL_ROWS - 1, visibleRows[visibleRows.length - 1].index);
+        await loadData(start, end);
+      }
+    } catch (error) {
+      console.error("Failed to fill right with type:", error);
+    }
+  };
+
+  // Handle column resize
+  useEffect(() => {
+    if (resizingColumn === null) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const delta = e.clientX - resizeStartX;
+      const newWidth = Math.max(50, resizeStartWidth + delta);
+      handleSetColumnWidth(resizingColumn, newWidth);
+    };
+
+    const handleMouseUp = () => {
+      setResizingColumn(null);
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [resizingColumn, resizeStartX, resizeStartWidth]);
+
+  // Handle row resize
+  useEffect(() => {
+    if (resizingRow === null) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const delta = e.clientY - resizeStartY;
+      const newHeight = Math.max(20, resizeStartHeight + delta);
+      handleSetRowHeight(resizingRow, newHeight);
+    };
+
+    const handleMouseUp = () => {
+      setResizingRow(null);
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [resizingRow, resizeStartY, resizeStartHeight]);
+
+  // Debounced updateCell function to prevent excessive API calls during rapid typing
+  const [debouncedUpdates, setDebouncedUpdates] = useState<{[key: string]: {row: number, col: number, value: string, timeoutId: NodeJS.Timeout}}>({});
+
+  const updateCell = async (row: number, col: number, value: string) => {
+    // Generate a unique key for the cell
+    const cellKey = `${sheetId}-${row}-${col}`;
+
+    // Clear any existing timeout for this cell
+    if (debouncedUpdates[cellKey]) {
+      clearTimeout(debouncedUpdates[cellKey].timeoutId);
+    }
+
+    // Set a new timeout to batch the update
+    const timeoutId = setTimeout(async () => {
+      try {
+        await invoke("update_cell", {
+          sheetId,
+          row,
+          col,
+          value,
+        });
+
+        // Clear any validation error on successful update
+        setValidationError(null);
+
+        // Update locked status if needed
+        let locked = false;
+        try {
+          locked = await invoke<boolean>("get_cell_locked_status", {
+            sheetId,
+            row,
+            col,
+          });
+        } catch (error) {
+          console.warn(`Failed to get locked status for cell (${row}, ${col}):`, error);
+          // Continue with locked = false
+        }
+        setLockedCells(prev => {
+          const newSet = new Set(prev);
+          if (locked) {
+            newSet.add(`${row}-${col}`);
+          } else {
+            newSet.delete(`${row}-${col}`);
+          }
+          return newSet;
+        });
+
+        // Check for affected sparklines and refresh their data
+        try {
+          const affectedSparklines = await invoke<[number, number][]>("get_affected_sparklines", {
+            sheetId,
+            row,
+            col,
+          });
+          
+          // Refresh sparkline data for affected cells
+          if (affectedSparklines && affectedSparklines.length > 0) {
+            const newSparklineData = new Map(sparklineData);
+            
+            for (const [sparklineRow, sparklineCol] of affectedSparklines) {
+              const sparklineKey = `${sheetId}-${sparklineRow}-${sparklineCol}`;
+              const sparklineCell = cells.get(`${sparklineRow}-${sparklineCol}`);
+              
+              if (sparklineCell?.sparkline) {
+                try {
+                  const sData = await invoke<number[]>("get_sparkline_data", {
+                    sheetId,
+                    dataRange: sparklineCell.sparkline.data_range,
+                  });
+                  newSparklineData.set(sparklineKey, sData);
+                } catch (error) {
+                  console.warn("Failed to refresh sparkline data:", error);
+                }
+              }
+            }
+            
+            setSparklineData(newSparklineData);
+          }
+        } catch (error) {
+          console.warn("Failed to get affected sparklines:", error);
+        }
+
+        // Reload data to get updated values (including recalculated formulas)
+        const visibleRows = rowVirtualizer.getVirtualItems();
+        if (visibleRows.length > 0) {
+          const start = visibleRows[0].index;
+          const end = visibleRows[visibleRows.length - 1].index;
+          try {
+            await loadData(start, end);
+          } catch (error) {
+            console.warn("Failed to reload data after cell update:", error);
+            // Don't propagate this error as the main update was successful
+          }
+        }
+      } catch (error) {
+        console.error("Failed to update cell:", error);
+        // Show validation error with more specific message
+        const errorMessage = error instanceof Error ? error.message : String(error) || "Unknown error occurred while updating cell";
+        setValidationError(errorMessage);
+      } finally {
+        // Remove the timeout from the debounced updates
+        setDebouncedUpdates(prev => {
+          const newUpdates = {...prev};
+          delete newUpdates[cellKey];
+          return newUpdates;
+        });
+      }
+    }, 300); // 300ms delay to allow for continued typing
+
+    // Store the timeout ID for this cell
+    setDebouncedUpdates(prev => ({
+      ...prev,
+      [cellKey]: { row, col, value, timeoutId }
+    }));
+  };
+
+  const openCommentDialog = (row: number, col: number) => {
+    const cellKey = `${row}-${col}`;
+    const cellInfo = cells.get(cellKey);
+    setCommentDialogCell({ row, col });
+    setCommentContent(cellInfo?.comment?.content || "");
+    setShowCommentDialog(true);
+  };
+
+  const saveComment = async () => {
+    if (!commentDialogCell) return;
+
+    try {
+      const { row, col } = commentDialogCell;
+      const cellKey = `${row}-${col}`;
+      const cellInfo = cells.get(cellKey);
+
+      if (commentContent.trim()) {
+        // Add or edit comment
+        if (cellInfo?.comment) {
+          // Edit existing comment
+          await invoke("edit_comment", {
+            sheetId,
+            row,
+            col,
+            content: commentContent,
+          });
+        } else {
+          // Add new comment
+          await invoke("add_comment", {
+            sheetId,
+            row,
+            col,
+            content: commentContent,
+            author: null, // Will use default "Unknown"
+          });
+        }
+      } else if (cellInfo?.comment) {
+        // Delete comment if content is empty and comment exists
+        await invoke("delete_comment", {
+          sheetId,
+          row,
+          col,
+        });
+      }
+
+      // Reload the cell to get updated comment
+      const comment = commentContent.trim()
+        ? await invoke<Comment | null>("get_comment", {
+            sheetId,
+            row,
+            col,
+          })
+        : null;
+
+      // Update local state
+      const newCells = new Map(cells);
+      const updatedCellInfo = cellInfo || {
+        value: "",
+        isFormula: false,
+      };
+      newCells.set(cellKey, {
+        ...updatedCellInfo,
+        comment: comment || undefined,
+      });
+      setCells(newCells);
+
+      // Close dialog
+      setShowCommentDialog(false);
+      setCommentDialogCell(null);
+      setCommentContent("");
+    } catch (error) {
+      console.error("Failed to save comment:", error);
+    }
+  };
+
+  const deleteComment = async () => {
+    if (!commentDialogCell) return;
+
+    try {
+      const { row, col } = commentDialogCell;
+      await invoke("delete_comment", {
+        sheetId,
+        row,
+        col,
+      });
+
+      // Update local state
+      const cellKey = `${row}-${col}`;
+      const newCells = new Map(cells);
+      const cellInfo = cells.get(cellKey);
+      if (cellInfo) {
+        newCells.set(cellKey, {
+          ...cellInfo,
+          comment: undefined,
+        });
+        setCells(newCells);
+      }
+
+      // Close dialog
+      setShowCommentDialog(false);
+      setCommentDialogCell(null);
+      setCommentContent("");
+    } catch (error) {
+      console.error("Failed to delete comment:", error);
+    }
+  };
+
+  const getColumnLabel = (col: number) => {
+    return String.fromCharCode(65 + col);
+  };
+
+  const handleSort = async (col: number, ascending: boolean) => {
+    try {
+      // Sort the entire data range (A1:Z1000)
+      const startCol = String.fromCharCode(65); // A
+      const endCol = String.fromCharCode(65 + TOTAL_COLS - 1); // Z
+      const range = `${startCol}1:${endCol}${TOTAL_ROWS}`;
+      
+      await invoke("sort_range", {
+        sheetId,
+        range,
+        config: {
+          columns: [
+            {
+              column_index: col,
+              ascending,
+              custom_order: null,
+            },
+          ],
+        },
+      });
+
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+      
+      setShowSortMenu(null);
+    } catch (error) {
+      console.error("Failed to sort:", error);
+    }
+  };
+
+  const handleFilter = async (col: number, filterType: string, value?: string) => {
+    try {
+      const startCol = String.fromCharCode(65); // A
+      const endCol = String.fromCharCode(65 + TOTAL_COLS - 1); // Z
+      const range = `${startCol}1:${endCol}${TOTAL_ROWS}`;
+      
+      let columnFilter;
+      
+      if (filterType === "contains" && value) {
+        columnFilter = { Text: { Contains: value } };
+      } else if (filterType === "equals" && value) {
+        columnFilter = { Text: { Equals: value } };
+      } else if (filterType === "greater" && value) {
+        const numValue = parseFloat(value);
+        if (!isNaN(numValue)) {
+          columnFilter = { Number: { GreaterThan: numValue } };
+        }
+      } else if (filterType === "less" && value) {
+        const numValue = parseFloat(value);
+        if (!isNaN(numValue)) {
+          columnFilter = { Number: { LessThan: numValue } };
+        }
+      }
+      
+      if (columnFilter) {
+        await invoke("apply_filter", {
+          sheetId,
+          autoFilter: {
+            range,
+            config: {
+              column_filters: {
+                [col]: columnFilter,
+              },
+            },
+          },
+        });
+
+        // Get filtered rows
+        const filtered = await invoke<number[]>("get_filtered_rows", { sheetId });
+        setFilteredRows(new Set(filtered));
+      }
+      
+      setShowFilterMenu(null);
+    } catch (error) {
+      console.error("Failed to filter:", error);
+    }
+  };
+
+  const handleClearFilter = async () => {
+    try {
+      await invoke("clear_filter", { sheetId });
+      setFilteredRows(new Set());
+      
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+    } catch (error) {
+      console.error("Failed to clear filter:", error);
+    }
+  };
+
+  // Row/Column operations
+  const handleInsertRows = async (startRow: number, count: number = 1) => {
+    try {
+      await invoke("insert_rows", { sheetId, startRow, count });
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+      setShowRowContextMenu(null);
+    } catch (error) {
+      console.error("Failed to insert rows:", error);
+    }
+  };
+
+  const handleInsertColumns = async (startCol: number, count: number = 1) => {
+    try {
+      await invoke("insert_columns", { sheetId, startCol, count });
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+      setShowColumnContextMenu(null);
+    } catch (error) {
+      console.error("Failed to insert columns:", error);
+    }
+  };
+
+  const handleDeleteRows = async (startRow: number, count: number = 1) => {
+    try {
+      await invoke("delete_rows", { sheetId, startRow, count });
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+      setShowRowContextMenu(null);
+    } catch (error) {
+      console.error("Failed to delete rows:", error);
+    }
+  };
+
+  const handleDeleteColumns = async (startCol: number, count: number = 1) => {
+    try {
+      await invoke("delete_columns", { sheetId, startCol, count });
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+      setShowColumnContextMenu(null);
+    } catch (error) {
+      console.error("Failed to delete columns:", error);
+    }
+  };
+
+  const handleHideRows = async (startRow: number, count: number = 1) => {
+    try {
+      await invoke("hide_rows", { sheetId, startRow, count });
+      const newHidden = new Set(hiddenRows);
+      for (let i = 0; i < count; i++) {
+        newHidden.add(startRow + i);
+      }
+      setHiddenRows(newHidden);
+      setShowRowContextMenu(null);
+    } catch (error) {
+      console.error("Failed to hide rows:", error);
+    }
+  };
+
+  const handleUnhideRows = async (startRow: number, count: number = 1) => {
+    try {
+      await invoke("unhide_rows", { sheetId, startRow, count });
+      const newHidden = new Set(hiddenRows);
+      for (let i = 0; i < count; i++) {
+        newHidden.delete(startRow + i);
+      }
+      setHiddenRows(newHidden);
+      setShowRowContextMenu(null);
+    } catch (error) {
+      console.error("Failed to unhide rows:", error);
+    }
+  };
+
+  const handleHideColumns = async (startCol: number, count: number = 1) => {
+    try {
+      await invoke("hide_columns", { sheetId, startCol, count });
+      const newHidden = new Set(hiddenColumns);
+      for (let i = 0; i < count; i++) {
+        newHidden.add(startCol + i);
+      }
+      setHiddenColumns(newHidden);
+      setShowColumnContextMenu(null);
+    } catch (error) {
+      console.error("Failed to hide columns:", error);
+    }
+  };
+
+  const handleUnhideColumns = async (startCol: number, count: number = 1) => {
+    try {
+      await invoke("unhide_columns", { sheetId, startCol, count });
+      const newHidden = new Set(hiddenColumns);
+      for (let i = 0; i < count; i++) {
+        newHidden.delete(startCol + i);
+      }
+      setHiddenColumns(newHidden);
+      setShowColumnContextMenu(null);
+    } catch (error) {
+      console.error("Failed to unhide columns:", error);
+    }
+  };
+
+  const handleSetRowHeight = async (row: number, height: number) => {
+    try {
+      await invoke("set_row_height", { sheetId, row, height });
+      const newHeights = new Map(rowHeights);
+      newHeights.set(row, height);
+      setRowHeights(newHeights);
+    } catch (error) {
+      console.error("Failed to set row height:", error);
+    }
+  };
+
+  const handleSetColumnWidth = async (col: number, width: number) => {
+    try {
+      await invoke("set_column_width", { sheetId, col, width });
+      const newWidths = new Map(columnWidths);
+      newWidths.set(col, width);
+      setColumnWidths(newWidths);
+    } catch (error) {
+      console.error("Failed to set column width:", error);
+    }
+  };
+
+  const handleAutoFitColumns = async (startCol?: number, endCol?: number) => {
+    try {
+      await invoke("auto_fit_columns", { sheetId, startCol, endCol });
+      setShowColumnContextMenu(null);
+    } catch (error) {
+      console.error("Failed to auto-fit columns:", error);
+    }
+  };
+
+  const handleAutoFitRows = async (startRow?: number, endRow?: number) => {
+    try {
+      await invoke("auto_fit_rows", { sheetId, startRow, endRow });
+      setShowRowContextMenu(null);
+    } catch (error) {
+      console.error("Failed to auto-fit rows:", error);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!selectedCell && !selectedRange) return;
+
+    const startRow = selectedRange?.startRow ?? selectedCell!.row;
+    const startCol = selectedRange?.startCol ?? selectedCell!.col;
+    const endRow = selectedRange?.endRow ?? selectedCell!.row;
+    const endCol = selectedRange?.endCol ?? selectedCell!.col;
+
+    try {
+      await invoke("copy_range", {
+        sheetId,
+        startRow,
+        startCol,
+        endRow,
+        endCol,
+      });
+
+      // Set visual feedback for copied range
+      setClipboardRange({ startRow, startCol, endRow, endCol, isCut: false });
+    } catch (error) {
+      console.error("Failed to copy:", error);
+    }
+  };
+
+  const handleCut = async () => {
+    if (!selectedCell && !selectedRange) return;
+
+    const startRow = selectedRange?.startRow ?? selectedCell!.row;
+    const startCol = selectedRange?.startCol ?? selectedCell!.col;
+    const endRow = selectedRange?.endRow ?? selectedCell!.row;
+    const endCol = selectedRange?.endCol ?? selectedCell!.col;
+
+    try {
+      await invoke("cut_range", {
+        sheetId,
+        startRow,
+        startCol,
+        endRow,
+        endCol,
+      });
+
+      // Set visual feedback for cut range
+      setClipboardRange({ startRow, startCol, endRow, endCol, isCut: true });
+    } catch (error) {
+      console.error("Failed to cut:", error);
+    }
+  };
+
+  const handlePaste = async () => {
+    if (!selectedCell) return;
+
+    try {
+      await invoke("paste_range", {
+        sheetId,
+        startRow: selectedCell.row,
+        startCol: selectedCell.col,
+        options: {
+          paste_type: "All",
+          operation: "None",
+          transpose: false,
+          skip_blanks: false,
+        },
+      });
+
+      // Clear clipboard visual feedback
+      setClipboardRange(null);
+
+      // Reload data
+      const visibleRows = rowVirtualizer.getVirtualItems();
+      if (visibleRows.length > 0) {
+        const start = visibleRows[0].index;
+        const end = visibleRows[visibleRows.length - 1].index;
+        await loadData(start, end);
+      }
+    } catch (error) {
+      console.error("Failed to paste:", error);
+      alert(`Error: ${error}`);
+    }
+  };
+
+  const getCellStyle = (cellInfo?: CellInfo): React.CSSProperties => {
+    const style: React.CSSProperties = {};
+    const format = cellInfo?.format;
+    const conditionalFormat = cellInfo?.conditionalFormat;
+    
+    // Apply base format first
+    if (format?.text_format) {
+      if (format.text_format.font_family) {
+        style.fontFamily = format.text_format.font_family;
+      }
+      if (format.text_format.font_size) {
+        style.fontSize = `${format.text_format.font_size}px`;
+      }
+      if (format.text_format.color) {
+        style.color = format.text_format.color;
+      }
+      if (format.text_format.bold) {
+        style.fontWeight = "bold";
+      }
+      if (format.text_format.italic) {
+        style.fontStyle = "italic";
+      }
+      if (format.text_format.underline) {
+        style.textDecoration = "underline";
+      }
+    }
+
+    if (format?.background) {
+      style.backgroundColor = format.background;
+    }
+
+    if (format?.alignment) {
+      style.textAlign = format.alignment.horizontal.toLowerCase() as any;
+      if (format.alignment.vertical === "Middle") {
+        style.verticalAlign = "middle";
+      } else if (format.alignment.vertical === "Bottom") {
+        style.verticalAlign = "bottom";
+      } else {
+        style.verticalAlign = "top";
+      }
+    }
+
+    if (format?.wrap_text) {
+      style.whiteSpace = "normal";
+      style.wordWrap = "break-word";
+    } else {
+      style.whiteSpace = "nowrap";
+      style.overflow = "hidden";
+      style.textOverflow = "ellipsis";
+    }
+    
+    // Apply conditional formatting (overrides base format)
+    if (conditionalFormat) {
+      // Apply conditional format if present
+      if (conditionalFormat.format) {
+        const cfFormat = conditionalFormat.format;
+        
+        if (cfFormat.text_format) {
+          if (cfFormat.text_format.color) {
+            style.color = cfFormat.text_format.color;
+          }
+          if (cfFormat.text_format.bold) {
+            style.fontWeight = "bold";
+          }
+          if (cfFormat.text_format.italic) {
+            style.fontStyle = "italic";
+          }
+        }
+        
+        if (cfFormat.background) {
+          style.backgroundColor = cfFormat.background;
+        }
+      }
+      
+      // Apply color scale
+      if (conditionalFormat.color_scale_color) {
+        style.backgroundColor = conditionalFormat.color_scale_color;
+      }
+      
+      // Data bar will be rendered separately as a background element
+      // Icon set will be rendered separately as an icon element
+    }
+
+    if (cellInfo?.hyperlink) {
+        style.color = "#4a90e2";
+        style.textDecoration = "underline";
+        style.cursor = "pointer";
+    }
+
+    return style;
+  };
+
+  return (
+    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+      {/* Input message display */}
+      {inputMessage && (
+        <div
+          style={{
+            padding: "8px 12px",
+            backgroundColor: "#2a5a8a",
+            color: "#fff",
+            fontSize: "13px",
+            borderBottom: "1px solid #444",
+          }}
+        >
+          ℹ️ {inputMessage}
+        </div>
+      )}
+      
+      {/* Validation error display */}
+      {validationError && (
+        <div
+          style={{
+            padding: "8px 12px",
+            backgroundColor: "#8a2a2a",
+            color: "#fff",
+            fontSize: "13px",
+            borderBottom: "1px solid #444",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span>❌ {validationError}</span>
+          <button
+            onClick={() => setValidationError(null)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#fff",
+              cursor: "pointer",
+              fontSize: "16px",
+              padding: "0 8px",
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Comment hover tooltip */}
+      {hoveredComment && (
+        <div
+          style={{
+            position: "fixed",
+            left: `${(hoveredComment.col + 1) * COLUMN_WIDTH + ROW_HEADER_WIDTH}px`,
+            top: `${(hoveredComment.row + 1) * ROW_HEIGHT + HEADER_HEIGHT}px`,
+            backgroundColor: "#FFF9C4",
+            color: "#000",
+            padding: "12px",
+            borderRadius: "4px",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+            zIndex: 10000,
+            maxWidth: "300px",
+            fontSize: "12px",
+            pointerEvents: "none",
+          }}
+        >
+          <div style={{ fontWeight: "bold", marginBottom: "4px" }}>
+            {hoveredComment.comment.author}
+          </div>
+          <div style={{ fontSize: "10px", color: "#666", marginBottom: "8px" }}>
+            {new Date(hoveredComment.comment.timestamp).toLocaleString()}
+          </div>
+          <div style={{ whiteSpace: "pre-wrap" }}>
+            {hoveredComment.comment.content}
+          </div>
+        </div>
+      )}
+
+      {/* Comment editor dialog */}
+      {showCommentDialog && (
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(0,0,0,0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 10001,
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowCommentDialog(false);
+              setCommentDialogCell(null);
+              setCommentContent("");
+            }
+          }}
+        >
+          <div
+            ref={commentDialogRef}
+            style={{
+              backgroundColor: "#2a2a2a",
+              borderRadius: "8px",
+              padding: "24px",
+              minWidth: "400px",
+              maxWidth: "600px",
+              boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: "0 0 16px 0", fontSize: "18px" }}>
+              {commentDialogCell && cells.get(`${commentDialogCell.row}-${commentDialogCell.col}`)?.comment
+                ? "Edit Comment"
+                : "Add Comment"}
+            </h3>
+            <textarea
+              value={commentContent}
+              onChange={(e) => setCommentContent(e.target.value)}
+              placeholder="Enter your comment..."
+              style={{
+                width: "100%",
+                minHeight: "120px",
+                padding: "12px",
+                backgroundColor: "#1a1a1a",
+                color: "#fff",
+                border: "1px solid #444",
+                borderRadius: "4px",
+                fontSize: "14px",
+                fontFamily: "inherit",
+                resize: "vertical",
+                marginBottom: "16px",
+              }}
+              autoFocus
+            />
+            <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+              {commentDialogCell && cells.get(`${commentDialogCell.row}-${commentDialogCell.col}`)?.comment && (
+                <button
+                  onClick={deleteComment}
+                  style={{
+                    padding: "8px 16px",
+                    backgroundColor: "#8a2a2a",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                    fontSize: "14px",
+                    marginRight: "auto",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = "#a33a3a";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = "#8a2a2a";
+                  }}
+                >
+                  Delete
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setShowCommentDialog(false);
+                  setCommentDialogCell(null);
+                  setCommentContent("");
+                }}
+                style={{
+                  padding: "8px 16px",
+                  backgroundColor: "#444",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = "#555";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = "#444";
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveComment}
+                style={{
+                  padding: "8px 16px",
+                  backgroundColor: "#4CAF50",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = "#5CBF60";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = "#4CAF50";
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      
+      {/* Column Headers */}
+      <div
+        style={{
+          display: "flex",
+          height: `${HEADER_HEIGHT}px`,
+          backgroundColor: "#2a2a2a",
+          borderBottom: "2px solid #444",
+          position: "sticky",
+          top: 0,
+          zIndex: 10,
+        }}
+      >
+        {/* Top-left corner cell */}
+        <div
+          style={{
+            width: `${ROW_HEADER_WIDTH}px`,
+            height: `${HEADER_HEIGHT}px`,
+            backgroundColor: "#2a2a2a",
+            borderRight: "1px solid #444",
+            position: "sticky",
+            left: 0,
+            zIndex: 12,
+          }}
+        />
+        
+        {Array.from({ length: TOTAL_COLS }).map((_, colIndex) => {
+          if (hiddenColumns.has(colIndex)) return null;
+          const colWidth = columnWidths.get(colIndex) || COLUMN_WIDTH;
+          const isFrozenColumn = freezePanes && colIndex < freezePanes.column;
+          
+          // Calculate left position for frozen columns
+          let frozenLeft = ROW_HEADER_WIDTH;
+          if (isFrozenColumn) {
+            for (let i = 0; i < colIndex; i++) {
+              if (!hiddenColumns.has(i)) {
+                frozenLeft += columnWidths.get(i) || COLUMN_WIDTH;
+              }
+            }
+          }
+          
+          const isFinalFrozenColumn = isFrozenColumn && colIndex === freezePanes.column - 1;
+          
+          return (
+          <div
+            key={colIndex}
+            className={`col-header ${selectedRange && selectedRange.startCol <= colIndex && selectedRange.endCol >= colIndex && selectedRange.startRow === 0 && selectedRange.endRow === TOTAL_ROWS - 1 ? 'selected' : ''}`}
+            style={{
+              width: `${colWidth}px`,
+              height: `${HEADER_HEIGHT}px`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "0 8px",
+              borderRight: isFinalFrozenColumn ? "2px solid #4a90e2" : "1px solid #444",
+              boxShadow: isFinalFrozenColumn ? "2px 0 4px rgba(0,0,0,0.3)" : undefined,
+              fontWeight: "bold",
+              fontSize: "14px",
+              position: isFrozenColumn ? "sticky" : "relative",
+              left: isFrozenColumn ? `${frozenLeft}px` : undefined,
+              zIndex: isFrozenColumn ? 11 : undefined,
+              backgroundColor: selectedRange && selectedRange.startCol <= colIndex && selectedRange.endCol >= colIndex && selectedRange.startRow === 0 && selectedRange.endRow === TOTAL_ROWS - 1 
+                ? "#1e70bf" 
+                : "#2a2a2a",
+              color: selectedRange && selectedRange.startCol <= colIndex && selectedRange.endCol >= colIndex && selectedRange.startRow === 0 && selectedRange.endRow === TOTAL_ROWS - 1 
+                ? "white" 
+                : "inherit",
+              border: selectedRange && selectedRange.startCol <= colIndex && selectedRange.endCol >= colIndex && selectedRange.startRow === 0 && selectedRange.endRow === TOTAL_ROWS - 1 
+                ? "2px solid #0078d4" 
+                : "1px solid #444",
+            }}
+            onMouseDown={(e) => {
+              if (e.shiftKey && selectedCell) {
+                // Shift+click to extend selection to entire columns
+                const startCol = Math.min(selectedCell.col, colIndex);
+                const endCol = Math.max(selectedCell.col, colIndex);
+                setSelectedRange({
+                  startRow: 0,
+                  startCol,
+                  endRow: TOTAL_ROWS - 1,
+                  endCol
+                });
+              } else if (e.ctrlKey) {
+                // Ctrl+click - could implement multi-column selection
+                // For now, just select entire column
+                setSelectedRange({
+                  startRow: 0,
+                  startCol: colIndex,
+                  endRow: TOTAL_ROWS - 1,
+                  endCol: colIndex
+                });
+              } else {
+                // Click to select entire column
+                setSelectedRange({
+                  startRow: 0,
+                  startCol: colIndex,
+                  endRow: TOTAL_ROWS - 1,
+                  endCol: colIndex
+                });
+                setSelectedCell({ row: 0, col: colIndex });
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setShowColumnContextMenu({ col: colIndex, x: e.clientX, y: e.clientY });
+            }}
+          >
+            <span>{getColumnLabel(colIndex)}</span>
+            <div style={{ display: "flex", gap: "4px" }}>
+              {/* Sort button */}
+              <button
+                onClick={() => setShowSortMenu(showSortMenu === colIndex ? null : colIndex)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#aaa",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                  padding: "2px 4px",
+                }}
+                title="Sort"
+              >
+                ⇅
+              </button>
+              
+              {/* Filter button */}
+              <button
+                onClick={() => setShowFilterMenu(showFilterMenu === colIndex ? null : colIndex)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: filteredRows.size > 0 ? "#4CAF50" : "#aaa",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                  padding: "2px 4px",
+                }}
+                title="Filter"
+              >
+                ▼
+              </button>
+            </div>
+            
+            {/* Sort menu */}
+            {showSortMenu === colIndex && (
+              <div
+                ref={sortMenuRef}
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  right: 0,
+                  backgroundColor: "#2a2a2a",
+                  border: "1px solid #444",
+                  borderRadius: "4px",
+                  padding: "4px 0",
+                  zIndex: 1000,
+                  minWidth: "150px",
+                }}
+              >
+                <div
+                  onClick={() => handleSort(colIndex, true)}
+                  style={{
+                    padding: "8px 12px",
+                    cursor: "pointer",
+                    fontSize: "13px",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = "#3a3a3a";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = "transparent";
+                  }}
+                >
+                  ↑ Sort Ascending
+                </div>
+                <div
+                  onClick={() => handleSort(colIndex, false)}
+                  style={{
+                    padding: "8px 12px",
+                    cursor: "pointer",
+                    fontSize: "13px",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = "#3a3a3a";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = "transparent";
+                  }}
+                >
+                  ↓ Sort Descending
+                </div>
+              </div>
+            )}
+            
+            {/* Filter menu */}
+            {showFilterMenu === colIndex && (
+              <div
+                ref={filterMenuRef}
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  right: 0,
+                  backgroundColor: "#2a2a2a",
+                  border: "1px solid #444",
+                  borderRadius: "4px",
+                  padding: "8px",
+                  zIndex: 1000,
+                  minWidth: "200px",
+                }}
+              >
+                <div style={{ marginBottom: "8px", fontSize: "13px", fontWeight: "bold" }}>
+                  Filter Column {getColumnLabel(colIndex)}
+                </div>
+                
+                <div style={{ marginBottom: "8px" }}>
+                  <input
+                    type="text"
+                    placeholder="Contains..."
+                    style={{
+                      width: "100%",
+                      padding: "6px",
+                      backgroundColor: "#1a1a1a",
+                      border: "1px solid #444",
+                      borderRadius: "4px",
+                      color: "#fff",
+                      fontSize: "13px",
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        handleFilter(colIndex, "contains", e.currentTarget.value);
+                      }
+                    }}
+                  />
+                </div>
+                
+                <div
+                  onClick={handleClearFilter}
+                  style={{
+                    padding: "6px 12px",
+                    cursor: "pointer",
+                    fontSize: "13px",
+                    textAlign: "center",
+                    backgroundColor: "#3a3a3a",
+                    borderRadius: "4px",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = "#4a4a4a";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = "#3a3a3a";
+                  }}
+                >
+                  Clear All Filters
+                </div>
+              </div>
+            )}
+            
+            {/* Resize handle */}
+            <div
+              style={{
+                position: "absolute",
+                right: 0,
+                top: 0,
+                width: "4px",
+                height: "100%",
+                cursor: "col-resize",
+                backgroundColor: "transparent",
+              }}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setResizingColumn(colIndex);
+                setResizeStartX(e.clientX);
+                setResizeStartWidth(colWidth);
+              }}
+              onDoubleClick={() => {
+                handleAutoFitColumns(colIndex, colIndex);
+              }}
+            />
+          </div>
+        );
+        })}
+      </div>
+      
+      <div
+        className="virtual-grid"
+        style={{
+          flex: 1,
+          overflow: "auto",
+          position: "relative",
+        }}
+      >
+        <div
+          style={{
+            height: `${rowVirtualizer.getTotalSize()}px`,
+            width: `${TOTAL_COLS * COLUMN_WIDTH}px`,
+            position: "relative",
+          }}
+        >
+        {/* Render frozen rows first with sticky positioning */}
+        {/* These rows stay visible at the top when scrolling vertically */}
+        {freezePanes && Array.from({ length: freezePanes.row }).map((_, rowIndex) => {
+          // Skip filtered rows and hidden rows
+          if (filteredRows.has(rowIndex) || hiddenRows.has(rowIndex)) {
+            return null;
+          }
+          
+          const rowHeight = rowHeights.get(rowIndex) || ROW_HEIGHT;
+          
+          // Calculate top position for frozen rows
+          let frozenTop = 0;
+          for (let i = 0; i < rowIndex; i++) {
+            if (!hiddenRows.has(i) && !filteredRows.has(i)) {
+              frozenTop += rowHeights.get(i) || ROW_HEIGHT;
+            }
+          }
+          
+          const isFinalFrozenRow = rowIndex === freezePanes.row - 1;
+          
+          return (
+          <div
+            key={`frozen-row-${rowIndex}`}
+            className="row frozen-row"
+            style={{
+              position: "sticky",
+              top: `${frozenTop}px`,
+              left: 0,
+              width: "100%",
+              height: `${rowHeight}px`,
+              display: "flex",
+              zIndex: 8,
+              backgroundColor: "#1a1a1a",
+              borderBottom: isFinalFrozenRow ? "2px solid #4a90e2" : "1px solid #444",
+              boxShadow: isFinalFrozenRow ? "0 2px 4px rgba(0,0,0,0.3)" : undefined,
+            }}
+          >
+            {/* Row header */}
+            <div
+              className={`row-header ${selectedRange && selectedRange.startRow <= rowIndex && selectedRange.endRow >= rowIndex && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 ? 'selected' : ''}`}
+              style={{
+                width: `${ROW_HEADER_WIDTH}px`,
+                height: `${rowHeight}px`,
+                backgroundColor: selectedRange && selectedRange.startRow <= rowIndex && selectedRange.endRow >= rowIndex && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 
+                  ? "#1e70bf" 
+                  : "#2a2a2a",
+                border: selectedRange && selectedRange.startRow <= rowIndex && selectedRange.endRow >= rowIndex && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 
+                  ? "2px solid #0078d4" 
+                  : "1px solid #444",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontWeight: "bold",
+                fontSize: "13px",
+                position: "sticky",
+                left: 0,
+                zIndex: 9,
+                cursor: "pointer",
+                color: selectedRange && selectedRange.startRow <= rowIndex && selectedRange.endRow >= rowIndex && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 
+                  ? "white" 
+                  : "inherit",
+              }}
+              onMouseDown={(e) => {
+                if (e.shiftKey && selectedCell) {
+                  const startRow = Math.min(selectedCell.row, rowIndex);
+                  const endRow = Math.max(selectedCell.row, rowIndex);
+                  setSelectedRange({
+                    startRow,
+                    startCol: 0,
+                    endRow,
+                    endCol: TOTAL_COLS - 1
+                  });
+                } else if (e.ctrlKey) {
+                  setSelectedRange({
+                    startRow: rowIndex,
+                    startCol: 0,
+                    endRow: rowIndex,
+                    endCol: TOTAL_COLS - 1
+                  });
+                } else {
+                  setSelectedRange({
+                    startRow: rowIndex,
+                    startCol: 0,
+                    endRow: rowIndex,
+                    endCol: TOTAL_COLS - 1
+                  });
+                  setSelectedCell({ row: rowIndex, col: 0 });
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setShowRowContextMenu({ row: rowIndex, x: e.clientX, y: e.clientY });
+              }}
+            >
+              {rowIndex + 1}
+              
+              {/* Resize handle */}
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: 0,
+                  left: 0,
+                  width: "100%",
+                  height: "4px",
+                  cursor: "row-resize",
+                  backgroundColor: "transparent",
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setResizingRow(rowIndex);
+                  setResizeStartY(e.clientY);
+                  setResizeStartHeight(rowHeight);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  handleAutoFitRows(rowIndex, rowIndex);
+                }}
+              />
+            </div>
+            {Array.from({ length: TOTAL_COLS }).map((_, colIndex) => {
+              if (hiddenColumns.has(colIndex)) return null;
+              
+              const cellKey = `${rowIndex}-${colIndex}`;
+              const cellInfo = cells.get(cellKey);
+              const isEditing = editingCell === cellKey;
+              const isSelected = selectedCell?.row === rowIndex && selectedCell?.col === colIndex;
+
+              const isInSelectedRange = selectedRange &&
+                rowIndex >= selectedRange.startRow &&
+                rowIndex <= selectedRange.endRow &&
+                colIndex >= selectedRange.startCol &&
+                colIndex <= selectedRange.endCol;
+
+              const isInClipboard = clipboardRange &&
+                rowIndex >= clipboardRange.startRow &&
+                rowIndex <= clipboardRange.endRow &&
+                colIndex >= clipboardRange.startCol &&
+                colIndex <= clipboardRange.endCol;
+
+              const editValue = isEditing && cellInfo?.isFormula && cellInfo?.formula
+                ? cellInfo.formula
+                : cellInfo?.value || "";
+
+              const colWidth = columnWidths.get(colIndex) || COLUMN_WIDTH;
+              const isFrozenColumn = freezePanes && colIndex < freezePanes.column;
+              
+              // Calculate left position for frozen columns (sticky positioning)
+              // Sum up widths of all previous non-hidden columns plus row header width
+              let frozenLeft = ROW_HEADER_WIDTH;
+              if (isFrozenColumn) {
+                for (let i = 0; i < colIndex; i++) {
+                  if (!hiddenColumns.has(i)) {
+                    frozenLeft += columnWidths.get(i) || COLUMN_WIDTH;
+                  }
+                }
+              }
+              
+              // Add visual separator to the last frozen column
+              const isFinalFrozenColumn = isFrozenColumn && colIndex === freezePanes.column - 1;
+              
+              const cellStyle: React.CSSProperties = {
+                width: `${colWidth}px`,
+                height: `${rowHeight}px`,
+                position: isFrozenColumn ? "sticky" : undefined,
+                left: isFrozenColumn ? `${frozenLeft}px` : undefined,
+                zIndex: isFrozenColumn ? 9 : undefined,
+                borderRight: isFinalFrozenColumn ? "2px solid #4a90e2" : "1px solid #444",
+                boxShadow: isFinalFrozenColumn ? "2px 0 4px rgba(0,0,0,0.3)" : undefined,
+                ...getCellStyle(cellInfo),
+              };
+
+              if (isInClipboard) {
+                if (clipboardRange.isCut) {
+                  cellStyle.border = "2px dashed #FF9800";
+                  cellStyle.opacity = "0.6";
+                } else {
+                  cellStyle.border = "2px dashed #4CAF50";
+                }
+              }
+
+              if (isSelected) {
+                cellStyle.border = "2px solid #4a90e2";
+                cellStyle.zIndex = (cellStyle.zIndex as number || 0) + 1;
+                cellStyle.position = cellStyle.position || "relative";
+              }
+              
+              const dataBarStyle: React.CSSProperties | undefined = cellInfo?.conditionalFormat?.data_bar_percentage
+                ? {
+                    position: "absolute",
+                    left: 0,
+                    top: 0,
+                    height: "100%",
+                    width: `${cellInfo.conditionalFormat.data_bar_percentage}%`,
+                    backgroundColor: "#4CAF50",
+                    opacity: 0.3,
+                    pointerEvents: "none",
+                    zIndex: 0,
+                  }
+                : undefined;
+
+              const hasListValidation = cellInfo?.validation?.rule && 
+                'List' in cellInfo.validation.rule;
+              const listValues = hasListValidation && cellInfo?.validation?.rule 
+                ? (cellInfo.validation.rule as any).List?.values || []
+                : [];
+
+              return (
+                <div 
+                  key={cellKey} 
+                  style={{ position: "relative", display: "inline-block" }}
+                  onMouseDown={(e) => {
+                    if (e.shiftKey && selectedCell) {
+                      // Shift+Click to extend selection
+                      if (selectedRange) {
+                        setSelectedRange({
+                          startRow: selectedRange.startRow,
+                          startCol: selectedRange.startCol,
+                          endRow: rowIndex,
+                          endCol: colIndex
+                        });
+                      } else {
+                        setSelectedRange({
+                          startRow: selectedCell.row,
+                          startCol: selectedCell.col,
+                          endRow: rowIndex,
+                          endCol: colIndex
+                        });
+                      }
+                    } else if (e.ctrlKey) {
+                      // Ctrl+Click to add current cell to selection as a new range (simplified multi-range implementation)
+                      // For now, we'll just select the single cell, but in the future this could maintain multiple ranges
+                      setSelectedCell({ row: rowIndex, col: colIndex });
+                      // Preserve range if we want to have multiple selections (this would need more advanced logic)
+                      if (selectedRange && 
+                          !(rowIndex >= selectedRange.startRow && rowIndex <= selectedRange.endRow &&
+                            colIndex >= selectedRange.startCol && colIndex <= selectedRange.endCol)) {
+                        // If clicking outside the current range while holding Ctrl, we could implement multi-range selection
+                        // For now, we'll just select the cell
+                      }
+                    } else {
+                      // Start drag selection
+                      setSelectedCell({ row: rowIndex, col: colIndex });
+                      setSelectedRange(null);
+                      setIsDragging(true);
+                      setDragStart({ row: rowIndex, col: colIndex });
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    // Update selection during drag if mouse is over a cell
+                    if (isDragging && dragStart) {
+                      setSelectedRange({
+                        startRow: Math.min(dragStart.row, rowIndex),
+                        startCol: Math.min(dragStart.col, colIndex),
+                        endRow: Math.max(dragStart.row, rowIndex),
+                        endCol: Math.max(dragStart.col, colIndex)
+                      });
+                    }
+                  }}
+                  onMouseUp={() => {
+                    if (isDragging) {
+                      setIsDragging(false);
+                      setDragStart(null);
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    if (cellInfo?.comment) {
+                      setHoveredComment({ row: rowIndex, col: colIndex, comment: cellInfo.comment });
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredComment(null);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setShowCellContextMenu({ row: rowIndex, col: colIndex, x: e.clientX, y: e.clientY });
+                  }}
+                >
+                  {dataBarStyle && <div style={dataBarStyle} />}
+                  {cellInfo?.comment && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: "2px",
+                        right: "2px",
+                        width: "0",
+                        height: "0",
+                        borderLeft: "8px solid transparent",
+                        borderTop: "8px solid #FF9800",
+                        pointerEvents: "none",
+                        zIndex: 10,
+                      }}
+                    />
+                  )}
+                                      {isEditing ? (
+                                        <input
+                                          className={`cell ${isSelected ? "selected" : ""} ${isInSelectedRange ? "selected-range" : ""} ${cellInfo?.isFormula ? "formula-cell" : ""} ${cellInfo?.comment ? "has-comment" : ""}`}
+                                          style={cellStyle}
+                                          value={editValue}
+                                          placeholder={
+                                            rowIndex === 0
+                                              ? getColumnLabel(colIndex)
+                                              : undefined
+                                          }
+                                          onFocus={() => {
+                                            setEditingCell(cellKey);
+                                            setSelectedCell({ row: rowIndex, col: colIndex });
+                                            
+                                            if (cellInfo?.validation?.input_message) {
+                                              setInputMessage(cellInfo.validation.input_message);
+                                            } else {
+                                              setInputMessage(null);
+                                            }
+                                            
+                                            if (hasListValidation && cellInfo?.validation?.show_dropdown) {
+                                              setShowDropdown(true);
+                                            } else {
+                                              setShowDropdown(false);
+                                            }
+                                            
+                                            if (onCellSelect) {
+                                              onCellSelect(
+                                                rowIndex,
+                                                colIndex,
+                                                cellInfo?.value || "",
+                                                cellInfo?.formula,
+                                                cellInfo?.isFormula
+                                              );
+                                            }
+                                          }}
+                                          onBlur={() => {
+                                            setEditingCell(null);
+                                            setInputMessage(null);
+                                            setTimeout(() => setShowDropdown(false), 200);
+                                          }}
+                                          onChange={(e) => {
+                                            const newCells = new Map(cells);
+                                            newCells.set(cellKey, {
+                                              ...cellInfo,
+                                              value: e.target.value,
+                                              isFormula: e.target.value.trim().startsWith("="),
+                                            } as CellInfo);
+                                            setCells(newCells);
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                              updateCell(rowIndex, colIndex, editValue);
+                                              e.currentTarget.blur();
+                                              
+                                              setTimeout(() => {
+                                                if (selectedCell) {
+                                                  const nextRow = Math.min(TOTAL_ROWS - 1, selectedCell.row + 1);
+                                                  setSelectedCell({ row: nextRow, col: selectedCell.col });
+                                                }
+                                              }, 10);
+                                            } else if (e.key === "Escape") {
+                                              const newCells = new Map(cells);
+                                              if (cellInfo) {
+                                                newCells.set(cellKey, cellInfo);
+                                              }
+                                              setCells(newCells);
+                                              setValidationError(null);
+                                              e.currentTarget.blur();
+                                            } else if (e.key === "F2") {
+                                              e.preventDefault();
+                                            }
+                                          }}
+                                        />
+                                        {/* Fill handle for the selected cell */}
+                                        {isSelected && !isEditing && (
+                                          <div
+                                            style={{
+                                              position: "absolute",
+                                              width: "8px",
+                                              height: "8px",
+                                              backgroundColor: "#0078d4",
+                                              border: "1px solid white",
+                                              right: "0",
+                                              bottom: "0",
+                                              cursor: "crosshair",
+                                              zIndex: 11,
+                                              boxShadow: "0 0 2px rgba(0,0,0,0.5)",
+                                            }}
+                                            onMouseDown={(e) => {
+                                              e.preventDefault();
+                                              // Set up the drag to fill functionality
+                                              setIsDragging(true);
+                                              
+                                              // Use the current selected range as the starting point for fill
+                                              if (selectedRange) {
+                                                setDragStart({ 
+                                                  row: selectedRange.startRow, 
+                                                  col: selectedRange.startCol 
+                                                });
+                                              } else {
+                                                setDragStart({ row: rowIndex, col: colIndex });
+                                              }
+                                              
+                                              const startPos = { x: e.clientX, y: e.clientY };
+                                              
+                                              const handleMouseMove = (moveEvent: MouseEvent) => {
+                                                // Calculate the cell under mouse position
+                                                const element = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+                                                if (element && element.classList.contains('cell')) {
+                                                  // This would require finding the corresponding row/col from the element
+                                                  // For now, we'll just show visual feedback by updating the range
+                                                  // We would need to calculate the row and column based on the mouse position
+                                                }
+                                              };
+                                              
+                                              const handleMouseUp = () => {
+                                                // Complete the fill operation
+                                                document.removeEventListener('mousemove', handleMouseMove);
+                                                document.removeEventListener('mouseup', handleMouseUp);
+                                                setIsDragging(false);
+                                                setDragStart(null);
+                                                
+                                                // In a real implementation, we would have calculated the 
+                                                // final range during dragging. For now, we'll just fill
+                                                // in the same direction as the original selection
+                                                if (selectedRange) {
+                                                  if (selectedRange.endRow > selectedRange.startRow) {
+                                                    // Original selection was vertical, fill down
+                                                    handleFillDown(selectedRange);
+                                                  } else if (selectedRange.endCol > selectedRange.startCol) {
+                                                    // Original selection was horizontal, fill right
+                                                    handleFillRight(selectedRange);
+                                                  } else {
+                                                    // Single cell selection, default to fill down
+                                                    handleFillDown({
+                                                      startRow: selectedRange.startRow,
+                                                      startCol: selectedRange.startCol,
+                                                      endRow: selectedRange.startRow + 1,
+                                                      endCol: selectedRange.endCol
+                                                    });
+                                                  }
+                                                }
+                                              };
+                                              
+                                              document.addEventListener('mousemove', handleMouseMove);
+                                              document.addEventListener('mouseup', handleMouseUp);
+                                            }}
+                                          />
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div
+                                        className={`cell ${isSelected ? "selected" : ""} ${isInSelectedRange ? "selected-range" : ""} ${cellInfo?.isFormula ? "formula-cell" : ""} ${cellInfo?.comment ? "has-comment" : ""}`}
+                                        style={cellStyle}
+                                        onDoubleClick={() => setEditingCell(cellKey)}
+                                      >
+                                        {cellInfo?.sparkline ? (
+                                          <Sparkline
+                                            data={sparklineData.get(cellKey) || []}
+                                            type={cellInfo.sparkline.sparkline_type}
+                                            options={cellInfo.sparkline.options}
+                                            width={colWidth - 4}
+                                            height={rowHeight - 4}
+                                          />
+                                        ) : cellInfo?.hyperlink ? (
+                                          <a onClick={(e) => handleHyperlinkClick(e, cellInfo.hyperlink)} onMouseEnter={(e) => handleHyperlinkHover(e, cellInfo.hyperlink)} style={{color: '#0000FF', textDecoration: 'underline', cursor: 'pointer'}}>
+                                            {cellInfo.hyperlink.display_text || cellInfo.value}
+                                          </a>
+                                        ) : (
+                                          cellInfo?.value
+                                        )}
+                                      </div>
+                                    )}
+                  {isSelected && showDropdown && listValues.length > 0 && (
+                    <div
+                      ref={dropdownRef}
+                      style={{
+                        position: "absolute",
+                        top: "100%",
+                        left: 0,
+                        backgroundColor: "#2a2a2a",
+                        border: "1px solid #444",
+                        borderRadius: "4px",
+                        maxHeight: "200px",
+                        overflowY: "auto",
+                        zIndex: 1000,
+                        minWidth: `${COLUMN_WIDTH}px`,
+                      }}
+                    >
+                      {listValues.map((option: string, idx: number) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: "8px 12px",
+                            cursor: "pointer",
+                            borderBottom: idx < listValues.length - 1 ? "1px solid #333" : "none",
+                          }}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            updateCell(rowIndex, colIndex, option);
+                            setShowDropdown(false);
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.backgroundColor = "#3a3a3a";
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.backgroundColor = "transparent";
+                          }}
+                        >
+                          {option}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        }
+        )}
+        
+        {/* Render virtualized rows (non-frozen) */}
+        {/* Frozen rows are skipped here since they're rendered separately above */}
+        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+          // Skip frozen rows (already rendered), filtered rows, and hidden rows
+          if ((freezePanes && virtualRow.index < freezePanes.row) || 
+              filteredRows.has(virtualRow.index) || 
+              hiddenRows.has(virtualRow.index)) {
+            return null;
+          }
+          
+          const rowHeight = rowHeights.get(virtualRow.index) || ROW_HEIGHT;
+          
+          return (
+          <div
+            key={virtualRow.index}
+            className="row"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              height: `${rowHeight}px`,
+              transform: `translateY(${virtualRow.start}px)`,
+              display: "flex",
+            }}
+          >
+            {/* Row header */}
+            <div
+              className={`row-header ${selectedRange && selectedRange.startRow <= virtualRow.index && selectedRange.endRow >= virtualRow.index && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 ? 'selected' : ''}`}
+              style={{
+                width: `${ROW_HEADER_WIDTH}px`,
+                height: `${rowHeight}px`,
+                backgroundColor: selectedRange && selectedRange.startRow <= virtualRow.index && selectedRange.endRow >= virtualRow.index && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 
+                  ? "#1e70bf" 
+                  : "#2a2a2a",
+                border: selectedRange && selectedRange.startRow <= virtualRow.index && selectedRange.endRow >= virtualRow.index && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 
+                  ? "2px solid #0078d4" 
+                  : "1px solid #444",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontWeight: "bold",
+                fontSize: "13px",
+                position: "sticky",
+                left: 0,
+                zIndex: 5,
+                cursor: "pointer",
+                color: selectedRange && selectedRange.startRow <= virtualRow.index && selectedRange.endRow >= virtualRow.index && selectedRange.startCol === 0 && selectedRange.endCol === TOTAL_COLS - 1 
+                  ? "white" 
+                  : "inherit",
+              }}
+              onMouseDown={(e) => {
+                if (e.shiftKey && selectedCell) {
+                  // Shift+click to extend selection to entire rows
+                  const startRow = Math.min(selectedCell.row, virtualRow.index);
+                  const endRow = Math.max(selectedCell.row, virtualRow.index);
+                  setSelectedRange({
+                    startRow,
+                    startCol: 0,
+                    endRow,
+                    endCol: TOTAL_COLS - 1
+                  });
+                } else if (e.ctrlKey) {
+                  // Ctrl+click - could implement multi-row selection
+                  // For now, just select entire row
+                  setSelectedRange({
+                    startRow: virtualRow.index,
+                    startCol: 0,
+                    endRow: virtualRow.index,
+                    endCol: TOTAL_COLS - 1
+                  });
+                } else {
+                  // Click to select entire row
+                  setSelectedRange({
+                    startRow: virtualRow.index,
+                    startCol: 0,
+                    endRow: virtualRow.index,
+                    endCol: TOTAL_COLS - 1
+                  });
+                  setSelectedCell({ row: virtualRow.index, col: 0 });
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setShowRowContextMenu({ row: virtualRow.index, x: e.clientX, y: e.clientY });
+              }}
+            >
+              {virtualRow.index + 1}
+              
+              {/* Resize handle */}
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: 0,
+                  left: 0,
+                  width: "100%",
+                  height: "4px",
+                  cursor: "row-resize",
+                  backgroundColor: "transparent",
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setResizingRow(virtualRow.index);
+                  setResizeStartY(e.clientY);
+                  setResizeStartHeight(rowHeight);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  handleAutoFitRows(virtualRow.index, virtualRow.index);
+                }}
+              />
+            </div>
+            {Array.from({ length: TOTAL_COLS }).map((_, colIndex) => {
+              // Skip hidden columns
+              if (hiddenColumns.has(colIndex)) return null;
+              
+              const cellKey = `${virtualRow.index}-${colIndex}`;
+              const cellInfo = cells.get(cellKey);
+              const isEditing = editingCell === cellKey;
+              const isSelected = selectedCell?.row === virtualRow.index && selectedCell?.col === colIndex;
+
+              // Check if this cell is in the selected range
+              const isInSelectedRange = selectedRange &&
+                virtualRow.index >= selectedRange.startRow &&
+                virtualRow.index <= selectedRange.endRow &&
+                colIndex >= selectedRange.startCol &&
+                colIndex <= selectedRange.endCol;
+
+              // Check if this cell is in the clipboard range
+              const isInClipboard = clipboardRange &&
+                virtualRow.index >= clipboardRange.startRow &&
+                virtualRow.index <= clipboardRange.endRow &&
+                colIndex >= clipboardRange.startCol &&
+                colIndex <= clipboardRange.endCol;
+
+              // When editing, show formula if it's a formula cell, otherwise show value
+              const editValue = isEditing && cellInfo?.isFormula && cellInfo?.formula
+                ? cellInfo.formula
+                : cellInfo?.value || "";
+
+              const colWidth = columnWidths.get(colIndex) || COLUMN_WIDTH;
+              const isFrozenColumn = freezePanes && colIndex < freezePanes.column;
+              
+              // Calculate left position for frozen columns
+              let frozenLeft = ROW_HEADER_WIDTH;
+              if (isFrozenColumn) {
+                for (let i = 0; i < colIndex; i++) {
+                  if (!hiddenColumns.has(i)) {
+                    frozenLeft += columnWidths.get(i) || COLUMN_WIDTH;
+                  }
+                }
+              }
+              
+              const isFinalFrozenColumn = isFrozenColumn && colIndex === freezePanes.column - 1;
+              
+              const cellStyle: React.CSSProperties = {
+                width: `${colWidth}px`,
+                height: `${rowHeight}px`,
+                position: isFrozenColumn ? "sticky" : undefined,
+                left: isFrozenColumn ? `${frozenLeft}px` : undefined,
+                zIndex: isFrozenColumn ? 6 : undefined,
+                borderRight: isFinalFrozenColumn ? "2px solid #4a90e2" : "1px solid #444",
+                boxShadow: isFinalFrozenColumn ? "2px 0 4px rgba(0,0,0,0.3)" : undefined,
+                backgroundColor: isFrozenColumn ? "#1a1a1a" : undefined,
+                ...getCellStyle(cellInfo),
+              };
+
+              // Add clipboard visual feedback
+              if (isInClipboard) {
+                if (clipboardRange.isCut) {
+                  cellStyle.border = "2px dashed #FF9800";
+                  cellStyle.opacity = "0.6";
+                } else {
+                  cellStyle.border = "2px dashed #4CAF50";
+                }
+              }
+
+              // Check if cell is locked by checking our lockedCells set
+              const isCellLocked = lockedCells.has(cellKey);
+
+              // Add visual indicator for locked cells
+              if (isCellLocked) {
+                cellStyle.backgroundImage = "repeating-linear-gradient(45deg, transparent, transparent 2px, #888 2px, #888 4px)";
+                cellStyle.opacity = "0.9";
+              }
+              
+              // Add visual indication for hyperlinked cells
+              if (cellInfo?.hyperlink) {
+                cellStyle.color = "#0000FF";
+                cellStyle.textDecoration = "underline";
+              }
+
+              // Add selection visual feedback
+              if (isSelected) {
+                // For the active selected cell - enhance the border
+                cellStyle.border = "2px solid #0078d4";
+                cellStyle.outline = "1px solid white";
+                cellStyle.zIndex = 10;  // Higher z-index for selection
+                cellStyle.position = "relative";
+                
+                // Add a subtle background change to make it stand out
+                if (!cellStyle.backgroundColor) {
+                  cellStyle.backgroundColor = "#f0f8ff";
+                }
+              }
+              
+              // Add distinct styling for cells in the selected range (but not the active cell)
+              if (isInSelectedRange && !isSelected) {
+                if (!cellStyle.backgroundColor) {
+                  cellStyle.backgroundColor = "#f8f8f8";
+                }
+              }
+              
+              // Add border around the entire selected range
+              if (selectedRange && isInSelectedRange) {
+                // Top border for the top row of the selection
+                if (virtualRow.index === selectedRange.startRow) {
+                  cellStyle.borderTop = "2px solid #0078d4";
+                }
+                // Bottom border for the bottom row of the selection
+                if (virtualRow.index === selectedRange.endRow) {
+                  cellStyle.borderBottom = "2px solid #0078d4";
+                }
+                // Left border for the left column of the selection
+                if (colIndex === selectedRange.startCol) {
+                  cellStyle.borderLeft = "2px solid #0078d4";
+                }
+                // Right border for the right column of the selection
+                if (colIndex === selectedRange.endCol) {
+                  cellStyle.borderRight = "2px solid #0078d4";
+                }
+              }
+              
+              // Render data bar background if present
+              const dataBarStyle: React.CSSProperties | undefined = cellInfo?.conditionalFormat?.data_bar_percentage
+                ? {
+                    position: "absolute",
+                    left: 0,
+                    top: 0,
+                    height: "100%",
+                    width: `${cellInfo.conditionalFormat.data_bar_percentage}%`,
+                    backgroundColor: "#4CAF50",
+                    opacity: 0.3,
+                    pointerEvents: "none",
+                    zIndex: 0,
+                  }
+                : undefined;
+
+              // Check if this cell has list validation
+              const hasListValidation = cellInfo?.validation?.rule && 
+                'List' in cellInfo.validation.rule;
+              const listValues = hasListValidation && cellInfo?.validation?.rule 
+                ? (cellInfo.validation.rule as any).List?.values || []
+                : [];
+
+              return (
+                <div 
+                  key={cellKey} 
+                  style={{ position: "relative", display: "inline-block" }}
+                  onMouseDown={(e) => {
+                    // Handle cell selection
+                    if (e.shiftKey && selectedCell) {
+                      // Shift+Click to extend selection
+                      if (selectedRange) {
+                        setSelectedRange({
+                          startRow: selectedRange.startRow,
+                          startCol: selectedRange.startCol,
+                          endRow: virtualRow.index,
+                          endCol: colIndex
+                        });
+                      } else {
+                        setSelectedRange({
+                          startRow: selectedCell.row,
+                          startCol: selectedCell.col,
+                          endRow: virtualRow.index,
+                          endCol: colIndex
+                        });
+                      }
+                    } else if (e.ctrlKey) {
+                      // Ctrl+Click to add current cell to selection as a new range (simplified multi-range implementation)
+                      // For now, we'll just select the single cell, but in the future this could maintain multiple ranges
+                      setSelectedCell({ row: virtualRow.index, col: colIndex });
+                      // Preserve range if we want to have multiple selections (this would need more advanced logic)
+                      if (selectedRange && 
+                          !(virtualRow.index >= selectedRange.startRow && virtualRow.index <= selectedRange.endRow &&
+                            colIndex >= selectedRange.startCol && colIndex <= selectedRange.endCol)) {
+                        // If clicking outside the current range while holding Ctrl, we could implement multi-range selection
+                        // For now, we'll just select the cell
+                      }
+                    } else {
+                      // Start drag selection
+                      setSelectedCell({ row: virtualRow.index, col: colIndex });
+                      setSelectedRange(null);
+                      setIsDragging(true);
+                      setDragStart({ row: virtualRow.index, col: colIndex });
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    // Update selection during drag if mouse is over a cell
+                    if (isDragging && dragStart) {
+                      setSelectedRange({
+                        startRow: Math.min(dragStart.row, virtualRow.index),
+                        startCol: Math.min(dragStart.col, colIndex),
+                        endRow: Math.max(dragStart.row, virtualRow.index),
+                        endCol: Math.max(dragStart.col, colIndex)
+                      });
+                    }
+                    if (cellInfo?.comment) {
+                      setHoveredComment({ row: virtualRow.index, col: colIndex, comment: cellInfo.comment });
+                    }
+                  }}
+                  onMouseUp={() => {
+                    if (isDragging) {
+                      setIsDragging(false);
+                      setDragStart(null);
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredComment(null);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openCommentDialog(virtualRow.index, colIndex);
+                  }}
+                >
+                  {dataBarStyle && <div style={dataBarStyle} />}
+                  {/* Comment indicator */}
+                  {cellInfo?.comment && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: "2px",
+                        right: "2px",
+                        width: "0",
+                        height: "0",
+                        borderLeft: "8px solid transparent",
+                        borderTop: "8px solid #FF9800",
+                        pointerEvents: "none",
+                        zIndex: 10,
+                      }}
+                    />
+                  )}
+                  {isEditing ? (
+                    <input
+                      className={`cell ${isSelected ? "selected" : ""} ${isInSelectedRange ? "selected-range" : ""} ${cellInfo?.isFormula ? "formula-cell" : ""} ${cellInfo?.comment ? "has-comment" : ""}`}
+                      style={cellStyle}
+                      value={editValue}
+                      placeholder={
+                        virtualRow.index === 0
+                          ? getColumnLabel(colIndex)
+                          : undefined
+                      }
+                      onFocus={async () => {
+                      setEditingCell(cellKey);
+                      setSelectedCell({ row: virtualRow.index, col: colIndex });
+                      
+                      // Update locked status when cell is selected
+                      try {
+                        const locked = await invoke<boolean>("get_cell_locked_status", {
+                          sheetId,
+                          row: virtualRow.index,
+                          col: colIndex,
+                        });
+                        setLockedCells(prev => {
+                          const newSet = new Set(prev);
+                          if (locked) {
+                            newSet.add(cellKey);
+                          } else {
+                            newSet.delete(cellKey);
+                          }
+                          return newSet;
+                        });
+                      } catch (error) {
+                        console.warn("Failed to get cell locked status:", error);
+                      }
+                      
+                      // Show input message if available
+                      if (cellInfo?.validation?.input_message) {
+                        setInputMessage(cellInfo.validation.input_message);
+                      } else {
+                        setInputMessage(null);
+                      }
+                      
+                      // Show dropdown for list validation
+                      if (hasListValidation && cellInfo?.validation?.show_dropdown) {
+                        setShowDropdown(true);
+                      } else {
+                        setShowDropdown(false);
+                      }
+                      
+                      if (onCellSelect) {
+                        onCellSelect(
+                          virtualRow.index,
+                          colIndex,
+                          cellInfo?.value || "",
+                          cellInfo?.formula,
+                          cellInfo?.isFormula
+                        );
+                      }
+                    }}
+                    onBlur={() => {
+                      setEditingCell(null);
+                      setInputMessage(null);
+                      // Delay hiding dropdown to allow click
+                      setTimeout(() => setShowDropdown(false), 200);
+                    }}
+                    onChange={(e) => {
+                      const newCells = new Map(cells);
+                      newCells.set(cellKey, {
+                        value: e.target.value,
+                        formula: cellInfo?.formula,
+                        isFormula: e.target.value.trim().startsWith("="),
+                        validation: cellInfo?.validation,
+                      });
+                      setCells(newCells);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        updateCell(virtualRow.index, colIndex, editValue);
+                        e.currentTarget.blur();
+                        
+                        // Move to next row after Enter
+                        setTimeout(() => {
+                          if (selectedCell) {
+                            const nextRow = Math.min(TOTAL_ROWS - 1, selectedCell.row + 1);
+                            setSelectedCell({ row: nextRow, col: selectedCell.col });
+                          }
+                        }, 10);
+                      } else if (e.key === "Escape") {
+                        // Reset to original value
+                        const newCells = new Map(cells);
+                        if (cellInfo) {
+                          newCells.set(cellKey, cellInfo);
+                        }
+                        setCells(newCells);
+                        setValidationError(null);
+                        e.currentTarget.blur();
+                      } else if (e.key === "F2") {
+                        // F2 is handled in the global keyboard handler
+                        // Prevent default to avoid conflicts
+                        e.preventDefault();
+                      }
+                    }}
+                  />
+                  
+                  {/* Fill handle for the selected cell */}
+                  {isSelected && !isEditing && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        width: "8px",
+                        height: "8px",
+                        backgroundColor: "#0078d4",
+                        border: "1px solid white",
+                        right: "0",
+                        bottom: "0",
+                        cursor: "crosshair",
+                        zIndex: 11,
+                        boxShadow: "0 0 2px rgba(0,0,0,0.5)",
+                      }}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        // Set up the drag to fill functionality
+                        setIsDragging(true);
+                        
+                        // Use the current selected range as the starting point for fill
+                        if (selectedRange) {
+                          setDragStart({ 
+                            row: selectedRange.startRow, 
+                            col: selectedRange.startCol 
+                          });
+                        } else {
+                          setDragStart({ row: virtualRow.index, col: colIndex });
+                        }
+                        
+                        const startPos = { x: e.clientX, y: e.clientY };
+                        
+                        const handleMouseMove = (moveEvent: MouseEvent) => {
+                          // Calculate the cell under mouse position
+                          const element = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+                          if (element && element.classList.contains('cell')) {
+                            // This would require finding the corresponding row/col from the element
+                            // For now, we'll just show visual feedback by updating the range
+                            // We would need to calculate the row and column based on the mouse position
+                          }
+                        };
+                        
+                        const handleMouseUp = () => {
+                          // Complete the fill operation
+                          document.removeEventListener('mousemove', handleMouseMove);
+                          document.removeEventListener('mouseup', handleMouseUp);
+                          setIsDragging(false);
+                          setDragStart(null);
+                          
+                          // In a real implementation, we would have calculated the 
+                          // final range during dragging. For now, we'll just fill
+                          // in the same direction as the original selection
+                          if (selectedRange) {
+                            if (selectedRange.endRow > selectedRange.startRow) {
+                              // Original selection was vertical, fill down
+                              handleFillDown(selectedRange);
+                            } else if (selectedRange.endCol > selectedRange.startCol) {
+                              // Original selection was horizontal, fill right
+                              handleFillRight(selectedRange);
+                            } else {
+                              // Single cell selection, default to fill down
+                              handleFillDown({
+                                startRow: selectedRange.startRow,
+                                startCol: selectedRange.startCol,
+                                endRow: selectedRange.startRow + 1,
+                                endCol: selectedRange.endCol
+                              });
+                            }
+                          }
+                        };
+                        
+                        document.addEventListener('mousemove', handleMouseMove);
+                        document.addEventListener('mouseup', handleMouseUp);
+                      }}
+                    />
+                  )}
+
+                  {/* Dropdown for list validation */}
+                  {isSelected && showDropdown && listValues.length > 0 && (
+                    <div
+                      ref={dropdownRef}
+                      style={{
+                        position: "absolute",
+                        top: "100%",
+                        left: 0,
+                        backgroundColor: "#2a2a2a",
+                        border: "1px solid #444",
+                        borderRadius: "4px",
+                        maxHeight: "200px",
+                        overflowY: "auto",
+                        zIndex: 1000,
+                        minWidth: `${COLUMN_WIDTH}px`,
+                      }}
+                    >
+                      {listValues.map((option: string, idx: number) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: "8px 12px",
+                            cursor: "pointer",
+                            borderBottom: idx < listValues.length - 1 ? "1px solid #333" : "none",
+                          }}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            updateCell(virtualRow.index, colIndex, option);
+                            setShowDropdown(false);
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.backgroundColor = "#3a3a3a";
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.backgroundColor = "transparent";
+                          }}
+                        >
+                          {option}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+        })}
+      </div>
+      </div>
+      
+      {/* Row context menu */}
+      {showRowContextMenu && (
+        <div
+          ref={rowContextMenuRef}
+          style={{
+            position: "fixed",
+            left: `${showRowContextMenu.x}px`,
+            top: `${showRowContextMenu.y}px`,
+            backgroundColor: "#2a2a2a",
+            border: "1px solid #444",
+            borderRadius: "4px",
+            padding: "4px 0",
+            zIndex: 10000,
+            minWidth: "180px",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+          }}
+        >
+          <div
+            onClick={() => handleInsertRows(showRowContextMenu.row, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Insert Row Above
+          </div>
+          <div
+            onClick={() => handleInsertRows(showRowContextMenu.row + 1, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Insert Row Below
+          </div>
+          <div
+            onClick={() => handleDeleteRows(showRowContextMenu.row, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderTop: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Delete Row
+          </div>
+          <div
+            onClick={() => handleHideRows(showRowContextMenu.row, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderTop: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Hide Row
+          </div>
+          {hiddenRows.size > 0 && (
+            <div
+              onClick={() => {
+                // Unhide all rows
+                Array.from(hiddenRows).forEach(row => {
+                  handleUnhideRows(row, 1);
+                });
+              }}
+              style={{
+                padding: "8px 16px",
+                cursor: "pointer",
+                fontSize: "13px",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = "#3a3a3a";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = "transparent";
+              }}
+            >
+              Unhide All Rows
+            </div>
+          )}
+          <div
+            onClick={() => handleAutoFitRows(showRowContextMenu.row, showRowContextMenu.row)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderTop: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Auto-fit Row Height
+          </div>
+        </div>
+      )}
+      
+      {/* Column context menu */}
+      {showColumnContextMenu && (
+        <div
+          ref={columnContextMenuRef}
+          style={{
+            position: "fixed",
+            left: `${showColumnContextMenu.x}px`,
+            top: `${showColumnContextMenu.y}px`,
+            backgroundColor: "#2a2a2a",
+            border: "1px solid #444",
+            borderRadius: "4px",
+            padding: "4px 0",
+            zIndex: 10000,
+            minWidth: "180px",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+          }}
+        >
+          <div
+            onClick={() => handleInsertColumns(showColumnContextMenu.col, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Insert Column Left
+          </div>
+          <div
+            onClick={() => handleInsertColumns(showColumnContextMenu.col + 1, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Insert Column Right
+          </div>
+          <div
+            onClick={() => handleDeleteColumns(showColumnContextMenu.col, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderTop: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Delete Column
+          </div>
+          <div
+            onClick={() => handleHideColumns(showColumnContextMenu.col, 1)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderTop: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Hide Column
+          </div>
+          {hiddenColumns.size > 0 && (
+            <div
+              onClick={() => {
+                // Unhide all columns
+                Array.from(hiddenColumns).forEach(col => {
+                  handleUnhideColumns(col, 1);
+                });
+              }}
+              style={{
+                padding: "8px 16px",
+                cursor: "pointer",
+                fontSize: "13px",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = "#3a3a3a";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = "transparent";
+              }}
+            >
+              Unhide All Columns
+            </div>
+          )}
+          <div
+            onClick={() => handleAutoFitColumns(showColumnContextMenu.col, showColumnContextMenu.col)}
+            style={{
+              padding: "8px 16px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderTop: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Auto-fit Column Width
+          </div>
+        </div>
+      )}
+
+      {/* Fill options menu */}
+      {showFillOptions && (
+        <div
+          ref={fillOptionsRef}
+          style={{
+            position: "fixed",
+            top: `${showFillOptions.y}px`,
+            left: `${showFillOptions.x}px`,
+            backgroundColor: "#2a2a2a",
+            border: "1px solid #444",
+            borderRadius: "4px",
+            padding: "4px 0",
+            zIndex: 1000,
+            minWidth: "150px",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+          }}
+        >
+          <div
+            onClick={() => {
+              // Re-fill with series
+              if (showFillOptions.direction === "down") {
+                handleFillDownWithFillType(showFillOptions.range, "series");
+              } else {
+                handleFillRightWithFillType(showFillOptions.range, "series");
+              }
+              setShowFillOptions(null);
+            }}
+            style={{
+              padding: "8px 12px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderBottom: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Fill Series
+          </div>
+          <div
+            onClick={() => {
+              // Fill with copy
+              if (showFillOptions.direction === "down") {
+                handleFillDownWithFillType(showFillOptions.range, "copy");
+              } else {
+                handleFillRightWithFillType(showFillOptions.range, "copy");
+              }
+              setShowFillOptions(null);
+            }}
+            style={{
+              padding: "8px 12px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderBottom: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Copy Cells
+          </div>
+          <div
+            onClick={() => {
+              // Fill with formatting only
+              if (showFillOptions.direction === "down") {
+                handleFillDownWithFillType(showFillOptions.range, "format_only");
+              } else {
+                handleFillRightWithFillType(showFillOptions.range, "format_only");
+              }
+              setShowFillOptions(null);
+            }}
+            style={{
+              padding: "8px 12px",
+              cursor: "pointer",
+              fontSize: "13px",
+              borderBottom: "1px solid #333",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Fill Formatting Only
+          </div>
+          <div
+            onClick={() => {
+              // Fill with values only
+              if (showFillOptions.direction === "down") {
+                handleFillDownWithFillType(showFillOptions.range, "value_only");
+              } else {
+                handleFillRightWithFillType(showFillOptions.range, "value_only");
+              }
+              setShowFillOptions(null);
+            }}
+            style={{
+              padding: "8px 12px",
+              cursor: "pointer",
+              fontSize: "13px",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#3a3a3a";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+            }}
+          >
+            Fill Values Only
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
