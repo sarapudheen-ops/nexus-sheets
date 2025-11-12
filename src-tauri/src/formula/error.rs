@@ -3,14 +3,14 @@ use std::fmt;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum FormulaError {
-    DivByZero,           // #DIV/0!
-    InvalidRef,          // #REF!
-    ValueError,          // #VALUE!
-    CircularRef,         // #CIRC!
-    SpillError,          // #SPILL!
-    NameError,           // #NAME?
-    NumError,            // #NUM!
-    NA,                  // #N/A
+    DivByZero,   // #DIV/0!
+    InvalidRef,  // #REF!
+    ValueError,  // #VALUE!
+    CircularRef, // #CIRC!
+    SpillError,  // #SPILL!
+    NameError,   // #NAME?
+    NumError,    // #NUM!
+    NA,          // #N/A
     ParseError(String),
 }
 

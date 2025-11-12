@@ -1,24 +1,29 @@
-use crate::data::{Sheet, Workbook as DataWorkbook, Cell, NumberFormat, HorizontalAlignment, VerticalAlignment, BorderStyle, LineStyle, PageSetup};
+use crate::data::{
+    BorderStyle, Cell, HorizontalAlignment, LineStyle, NumberFormat, PageSetup, Sheet,
+    VerticalAlignment, Workbook as DataWorkbook,
+};
 use crate::formula::dependency::DependencyGraph;
-use calamine::{open_workbook, Reader, DataType, Range};
-use rust_xlsxwriter::{Format, Workbook as XlsxWorkbook, Worksheet, Color, FormatAlign};
+use calamine::{open_workbook, DataType, Range, Reader};
+use rust_xlsxwriter::{Color, Format, FormatAlign, Workbook as XlsxWorkbook, Worksheet};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, BTreeMap};
+use std::collections::{BTreeMap, HashMap};
 
 pub fn import_excel(file_path: &str) -> Result<DataWorkbook, String> {
-    let mut workbook_reader: calamine::Xlsx<_> = open_workbook(file_path).map_err(|_| "Failed to open workbook".to_string())?;
+    let mut workbook_reader: calamine::Xlsx<_> =
+        open_workbook(file_path).map_err(|_| "Failed to open workbook".to_string())?;
     let mut sheets = Vec::new();
-    
+
     for (sheet_name, range) in workbook_reader.worksheets() {
         let mut cells = BTreeMap::new();
-        
+
         // Process cells from the Excel range
         for (row_idx, row) in range.rows().enumerate() {
             for (col_idx, cell) in row.iter().enumerate() {
                 if !cell.is_empty() {
                     let cell_value = cell_to_string(cell);
                     // calamine::DataType doesn't expose formulas; treat strings starting with '=' as formulas
-                    let is_formula = matches!(cell, calamine::DataType::String(s) if s.starts_with('='));
+                    let is_formula =
+                        matches!(cell, calamine::DataType::String(s) if s.starts_with('='));
 
                     let new_cell = if is_formula {
                         // For formula-like strings, use the raw string as the formula
@@ -39,10 +44,10 @@ pub fn import_excel(file_path: &str) -> Result<DataWorkbook, String> {
                                         // Keep the formula as-is initially
                                         Cell::new_formula(formula, ast, String::new())
                                     }
-                                    Err(_) => Cell::new_value(cell_value)
+                                    Err(_) => Cell::new_value(cell_value),
                                 }
                             }
-                            Err(_) => Cell::new_value(cell_value)
+                            Err(_) => Cell::new_value(cell_value),
                         }
                     } else {
                         // Regular value
@@ -53,7 +58,7 @@ pub fn import_excel(file_path: &str) -> Result<DataWorkbook, String> {
                 }
             }
         }
-        
+
         // Create sheet with the imported data
         let sheet = Sheet {
             id: format!("sheet_{}", sheets.len() + 1),
@@ -79,10 +84,10 @@ pub fn import_excel(file_path: &str) -> Result<DataWorkbook, String> {
             page_setup: PageSetup::default(),
             spill_ranges: std::collections::HashMap::new(),
         };
-        
+
         sheets.push(sheet);
     }
-    
+
     Ok(DataWorkbook {
         sheets,
         active_sheet: 0,
@@ -95,13 +100,13 @@ pub fn import_excel(file_path: &str) -> Result<DataWorkbook, String> {
 
 pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), String> {
     let mut xlsx_workbook = rust_xlsxwriter::Workbook::new();
-    
+
     for (idx, sheet) in workbook.sheets.iter().enumerate() {
         let mut worksheet = xlsx_workbook.add_worksheet();
-        
+
         // Set sheet name
         worksheet.set_name(&sheet.name).map_err(|e| e.to_string())?;
-        
+
         // Write cells to worksheet (basic write; formatting applied in a later pass)
         for ((row, col), cell) in &sheet.cells {
             if cell.is_formula {
@@ -118,7 +123,9 @@ pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), Stri
                 worksheet
                     .write_number(*row as u32, *col as u16, num)
                     .map_err(|e| e.to_string())?;
-            } else if cell.display_value.eq_ignore_ascii_case("true") || cell.display_value.eq_ignore_ascii_case("false") {
+            } else if cell.display_value.eq_ignore_ascii_case("true")
+                || cell.display_value.eq_ignore_ascii_case("false")
+            {
                 let b = cell.display_value.eq_ignore_ascii_case("true");
                 worksheet
                     .write_boolean(*row as u32, *col as u16, b)
@@ -129,33 +136,57 @@ pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), Stri
                     .map_err(|e| e.to_string())?;
             }
         }
-        
+
         // Apply formatting if available
         for ((row, col), cell) in &sheet.cells {
             if let Some(ref format) = cell.metadata.format {
                 let mut format_builder = rust_xlsxwriter::Format::new();
-                
+
                 // Apply number formatting
                 if let Some(ref number_format) = format.number_format {
                     match number_format {
-                        NumberFormat::Number { decimals, thousands_sep } => {
+                        NumberFormat::Number {
+                            decimals,
+                            thousands_sep,
+                        } => {
                             let format_str = if *thousands_sep {
-                                format!("#,##0.{:0<width$}", "0".repeat(*decimals as usize), width = *decimals as usize)
+                                format!(
+                                    "#,##0.{:0<width$}",
+                                    "0".repeat(*decimals as usize),
+                                    width = *decimals as usize
+                                )
                             } else {
-                                format!("0.{:0<width$}", "0".repeat(*decimals as usize), width = *decimals as usize)
+                                format!(
+                                    "0.{:0<width$}",
+                                    "0".repeat(*decimals as usize),
+                                    width = *decimals as usize
+                                )
                             };
                             format_builder = format_builder.set_num_format(format_str);
                         }
                         NumberFormat::Currency { symbol, decimals } => {
-                            let format_str = format!("\"{}\"#,##0.{:0<width$}", symbol, "0".repeat(*decimals as usize), width = *decimals as usize);
+                            let format_str = format!(
+                                "\"{}\"#,##0.{:0<width$}",
+                                symbol,
+                                "0".repeat(*decimals as usize),
+                                width = *decimals as usize
+                            );
                             format_builder = format_builder.set_num_format(format_str);
                         }
                         NumberFormat::Percentage { decimals } => {
-                            let format_str = format!("0.{:0<width$}%", "0".repeat(*decimals as usize), width = *decimals as usize);
+                            let format_str = format!(
+                                "0.{:0<width$}%",
+                                "0".repeat(*decimals as usize),
+                                width = *decimals as usize
+                            );
                             format_builder = format_builder.set_num_format(format_str);
                         }
                         NumberFormat::Scientific { decimals } => {
-                            let format_str = format!("0.{:0<width$}E+00", "0".repeat(*decimals as usize), width = *decimals as usize);
+                            let format_str = format!(
+                                "0.{:0<width$}E+00",
+                                "0".repeat(*decimals as usize),
+                                width = *decimals as usize
+                            );
                             format_builder = format_builder.set_num_format(format_str);
                         }
                         NumberFormat::General => {
@@ -166,7 +197,7 @@ pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), Stri
                         }
                     }
                 }
-                
+
                 // Apply text formatting
                 if let Some(ref text_format) = format.text_format {
                     if text_format.bold {
@@ -176,7 +207,8 @@ pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), Stri
                         format_builder = format_builder.set_italic();
                     }
                     if text_format.underline {
-                        format_builder = format_builder.set_underline(rust_xlsxwriter::FormatUnderline::Single);
+                        format_builder =
+                            format_builder.set_underline(rust_xlsxwriter::FormatUnderline::Single);
                     }
                     if let Some(ref font_color) = text_format.color {
                         if font_color.starts_with('#') && font_color.len() == 7 {
@@ -194,7 +226,7 @@ pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), Stri
                         format_builder = format_builder.set_font_name(font_family);
                     }
                 }
-                
+
                 // Apply background
                 if let Some(ref background) = format.background {
                     if background.starts_with('#') && background.len() == 7 {
@@ -205,54 +237,95 @@ pub fn export_excel(workbook: &DataWorkbook, file_path: &str) -> Result<(), Stri
                         format_builder = format_builder.set_background_color(Color::RGB(rgb_value));
                     }
                 }
-                
+
                 // Apply alignment
                 if let Some(ref alignment) = format.alignment {
                     match alignment.horizontal {
-                        HorizontalAlignment::Left => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Left),
-                        HorizontalAlignment::Center => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Center),
-                        HorizontalAlignment::Right => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Right),
-                        HorizontalAlignment::Justify => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Justify),
+                        HorizontalAlignment::Left => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Left)
+                        }
+                        HorizontalAlignment::Center => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Center)
+                        }
+                        HorizontalAlignment::Right => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Right)
+                        }
+                        HorizontalAlignment::Justify => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Justify)
+                        }
                     }
-                    
+
                     match alignment.vertical {
-                        VerticalAlignment::Top => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Top),
-                        VerticalAlignment::Middle => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Center),
-                        VerticalAlignment::Bottom => format_builder = format_builder.set_align(rust_xlsxwriter::FormatAlign::Bottom),
+                        VerticalAlignment::Top => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Top)
+                        }
+                        VerticalAlignment::Middle => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Center)
+                        }
+                        VerticalAlignment::Bottom => {
+                            format_builder =
+                                format_builder.set_align(rust_xlsxwriter::FormatAlign::Bottom)
+                        }
                     }
                 }
-                
+
                 // Apply borders
                 if let Some(ref borders) = format.borders {
                     if let Some(ref top) = borders.top {
                         format_builder = format_builder.set_border_top(border_style_to_xlsx(top));
-                        format_builder = format_builder.set_border_top_color(border_color_to_xlsx(&top.color));
+                        format_builder =
+                            format_builder.set_border_top_color(border_color_to_xlsx(&top.color));
                     }
                     if let Some(ref right) = borders.right {
-                        format_builder = format_builder.set_border_right(border_style_to_xlsx(right));
-                        format_builder = format_builder.set_border_right_color(border_color_to_xlsx(&right.color));
+                        format_builder =
+                            format_builder.set_border_right(border_style_to_xlsx(right));
+                        format_builder = format_builder
+                            .set_border_right_color(border_color_to_xlsx(&right.color));
                     }
                     if let Some(ref bottom) = borders.bottom {
-                        format_builder = format_builder.set_border_bottom(border_style_to_xlsx(bottom));
-                        format_builder = format_builder.set_border_bottom_color(border_color_to_xlsx(&bottom.color));
+                        format_builder =
+                            format_builder.set_border_bottom(border_style_to_xlsx(bottom));
+                        format_builder = format_builder
+                            .set_border_bottom_color(border_color_to_xlsx(&bottom.color));
                     }
                     if let Some(ref left) = borders.left {
                         format_builder = format_builder.set_border_left(border_style_to_xlsx(left));
-                        format_builder = format_builder.set_border_left_color(border_color_to_xlsx(&left.color));
+                        format_builder =
+                            format_builder.set_border_left_color(border_color_to_xlsx(&left.color));
                     }
                 }
-                
+
                 // For setting cell format in rust_xlsxwriter, we can use write_with_format
                 if cell.is_formula {
                     let formula = rust_xlsxwriter::Formula::new(&cell.raw_value);
-                    worksheet.write_formula_with_format(*row as u32, *col as u16, &formula, &format_builder).map_err(|e| e.to_string())?;
+                    worksheet
+                        .write_formula_with_format(
+                            *row as u32,
+                            *col as u16,
+                            &formula,
+                            &format_builder,
+                        )
+                        .map_err(|e| e.to_string())?;
                 } else {
-                    worksheet.write_with_format(*row as u32, *col as u16, &cell.display_value, &format_builder).map_err(|e| e.to_string())?;
+                    worksheet
+                        .write_with_format(
+                            *row as u32,
+                            *col as u16,
+                            &cell.display_value,
+                            &format_builder,
+                        )
+                        .map_err(|e| e.to_string())?;
                 }
             }
         }
     }
-    
+
     xlsx_workbook.save(file_path).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -295,15 +368,15 @@ fn cell_to_string(cell: &DataType) -> String {
 
 pub fn import_csv(file_path: &str, delimiter: Option<u8>) -> Result<DataWorkbook, String> {
     let delimiter = delimiter.unwrap_or(b',');
-    
+
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .from_path(file_path)
         .map_err(|e| e.to_string())?;
-    
+
     let mut cells = BTreeMap::new();
     let mut row_idx = 0;
-    
+
     for result in reader.records() {
         let record = result.map_err(|e| e.to_string())?;
         for (col_idx, field) in record.iter().enumerate() {
@@ -313,12 +386,12 @@ pub fn import_csv(file_path: &str, delimiter: Option<u8>) -> Result<DataWorkbook
                     // It's a formula
                     let formula_str = field.to_string();
                     let formula_content = field[1..].to_string();
-                    
+
                     // Parse the formula to get AST
                     let mut parser = crate::formula::Parser::new(formula_content);
                     if let Ok(tokens) = parser.tokenize() {
                         let mut evaluator = crate::formula::Evaluator::new(tokens);
-                        
+
                         if let Ok(ast) = evaluator.parse() {
                             // For the import, we'll just set an empty display value initially
                             let cell = Cell::new_formula(formula_str, ast, String::new());
@@ -341,7 +414,7 @@ pub fn import_csv(file_path: &str, delimiter: Option<u8>) -> Result<DataWorkbook
         }
         row_idx += 1;
     }
-    
+
     let sheet = Sheet {
         id: "sheet1".to_string(),
         name: "CSV Import".to_string(),
@@ -366,7 +439,7 @@ pub fn import_csv(file_path: &str, delimiter: Option<u8>) -> Result<DataWorkbook
         page_setup: PageSetup::default(),
         spill_ranges: std::collections::HashMap::new(),
     };
-    
+
     Ok(DataWorkbook {
         sheets: vec![sheet],
         active_sheet: 0,
@@ -377,23 +450,40 @@ pub fn import_csv(file_path: &str, delimiter: Option<u8>) -> Result<DataWorkbook
     })
 }
 
-pub fn export_csv(workbook: &DataWorkbook, file_path: &str, delimiter: Option<u8>) -> Result<(), String> {
+pub fn export_csv(
+    workbook: &DataWorkbook,
+    file_path: &str,
+    delimiter: Option<u8>,
+) -> Result<(), String> {
     let delimiter = delimiter.unwrap_or(b',');
-    
+
     let mut writer = csv::WriterBuilder::new()
         .delimiter(delimiter)
         .from_path(file_path)
         .map_err(|e| e.to_string())?;
-    
+
     if let Some(active_sheet) = workbook.sheets.get(workbook.active_sheet) {
         // Find max row and column to determine CSV size
-        let max_row = active_sheet.cells.keys().map(|(r, _)| r).max().cloned().unwrap_or(0);
-        let max_col = active_sheet.cells.keys().map(|(_, c)| c).max().cloned().unwrap_or(0);
-        
+        let max_row = active_sheet
+            .cells
+            .keys()
+            .map(|(r, _)| r)
+            .max()
+            .cloned()
+            .unwrap_or(0);
+        let max_col = active_sheet
+            .cells
+            .keys()
+            .map(|(_, c)| c)
+            .max()
+            .cloned()
+            .unwrap_or(0);
+
         for row_idx in 0..=max_row {
             let mut row = Vec::new();
             for col_idx in 0..=max_col {
-                let value = active_sheet.cells
+                let value = active_sheet
+                    .cells
                     .get(&(row_idx, col_idx))
                     .map(|cell| cell.display_value.clone())
                     .unwrap_or_default();
@@ -402,7 +492,7 @@ pub fn export_csv(workbook: &DataWorkbook, file_path: &str, delimiter: Option<u8
             writer.write_record(&row).map_err(|e| e.to_string())?;
         }
     }
-    
+
     writer.flush().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -415,7 +505,7 @@ const KSS_FILE_FORMAT_VERSION: &str = "1.0";
 pub struct NativeWorkbookFormat {
     pub version: String,
     pub workbook: DataWorkbook,
-    pub dependency_graph: DependencyGraph,  // Save dependency graph state
+    pub dependency_graph: DependencyGraph, // Save dependency graph state
     pub created_at: String,                // Timestamp when file was created
     pub modified_at: String,               // Timestamp when file was last modified
 }
@@ -436,28 +526,28 @@ impl NativeWorkbookFormat {
     pub fn serialize_to_file(&self, file_path: &str) -> Result<(), String> {
         let mut file = std::fs::File::create(file_path)
             .map_err(|e| format!("Failed to create file: {}", e))?;
-        
+
         let serialized = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize workbook: {}", e))?;
-        
+
         std::io::Write::write_all(&mut file, serialized.as_bytes())
             .map_err(|e| format!("Failed to write to file: {}", e))?;
-        
+
         Ok(())
     }
 
     /// Deserialize workbook from native format
     pub fn deserialize_from_file(file_path: &str) -> Result<Self, String> {
-        let mut file = std::fs::File::open(file_path)
-            .map_err(|e| format!("Failed to open file: {}", e))?;
-        
+        let mut file =
+            std::fs::File::open(file_path).map_err(|e| format!("Failed to open file: {}", e))?;
+
         let mut contents = String::new();
         std::io::Read::read_to_string(&mut file, &mut contents)
             .map_err(|e| format!("Failed to read file: {}", e))?;
-        
+
         let native_format: NativeWorkbookFormat = serde_json::from_str(&contents)
             .map_err(|e| format!("Failed to deserialize workbook: {}", e))?;
-        
+
         Ok(native_format)
     }
 
@@ -475,7 +565,7 @@ impl NativeFormatHandler {
     pub fn save_native_format(
         workbook: &DataWorkbook,
         dependency_graph: &DependencyGraph,
-        file_path: &str
+        file_path: &str,
     ) -> Result<(), String> {
         let native_format = NativeWorkbookFormat::new(workbook.clone(), dependency_graph.clone());
         native_format.serialize_to_file(file_path)
@@ -484,11 +574,11 @@ impl NativeFormatHandler {
     /// Load workbook from native format
     pub fn load_native_format(file_path: &str) -> Result<(DataWorkbook, DependencyGraph), String> {
         let native_format = NativeWorkbookFormat::deserialize_from_file(file_path)?;
-        
+
         // Update the modified timestamp before returning
         let mut nf = native_format;
         nf.update_modified_timestamp();
-        
+
         Ok((nf.workbook, nf.dependency_graph))
     }
 }
@@ -509,42 +599,51 @@ pub struct VersionManager {
 impl VersionManager {
     pub fn new(base_path: &str) -> Result<Self, String> {
         let versions_dir = format!("{}/.versions", base_path);
-        
+
         // Create the versions directory if it doesn't exist
         std::fs::create_dir_all(&versions_dir)
             .map_err(|e| format!("Failed to create versions directory: {}", e))?;
-        
+
         Ok(VersionManager { versions_dir })
     }
 
-    pub fn save_version(&self, workbook: &DataWorkbook, dependency_graph: &DependencyGraph, description: &str) -> Result<u32, String> {
+    pub fn save_version(
+        &self,
+        workbook: &DataWorkbook,
+        dependency_graph: &DependencyGraph,
+        description: &str,
+    ) -> Result<u32, String> {
         // Get the next version number
         let version_number = self.get_next_version_number()?;
-        
+
         // Create filename based on version number
         let filename = format!("{}/version_{}.kss", self.versions_dir, version_number);
-        
+
         // Save the current workbook state
         let native_format = NativeWorkbookFormat::new(workbook.clone(), dependency_graph.clone());
         native_format.serialize_to_file(&filename)?;
-        
+
         Ok(version_number)
     }
 
-    pub fn get_version(&self, version_number: u32) -> Result<(DataWorkbook, DependencyGraph), String> {
+    pub fn get_version(
+        &self,
+        version_number: u32,
+    ) -> Result<(DataWorkbook, DependencyGraph), String> {
         let filename = format!("{}/version_{}.kss", self.versions_dir, version_number);
         NativeFormatHandler::load_native_format(&filename)
     }
 
     pub fn list_versions(&self) -> Result<Vec<VersionInfo>, String> {
         let mut versions = Vec::new();
-        
+
         // Scan the versions directory for .kss files
         for entry in std::fs::read_dir(&self.versions_dir)
-            .map_err(|e| format!("Failed to read versions directory: {}", e))? {
+            .map_err(|e| format!("Failed to read versions directory: {}", e))?
+        {
             let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
             let path = entry.path();
-            
+
             if path.extension().map_or(false, |ext| ext == "kss") {
                 if let Some(stem) = path.file_stem() {
                     if let Some(stem_str) = stem.to_str() {
@@ -565,19 +664,20 @@ impl VersionManager {
                 }
             }
         }
-        
+
         versions.sort_by_key(|v| v.version_number);
         Ok(versions)
     }
 
     fn get_next_version_number(&self) -> Result<u32, String> {
         let mut max_version = 0;
-        
+
         for entry in std::fs::read_dir(&self.versions_dir)
-            .map_err(|e| format!("Failed to read versions directory: {}", e))? {
+            .map_err(|e| format!("Failed to read versions directory: {}", e))?
+        {
             let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
             let path = entry.path();
-            
+
             if path.extension().map_or(false, |ext| ext == "kss") {
                 if let Some(stem) = path.file_stem() {
                     if let Some(stem_str) = stem.to_str() {
@@ -593,7 +693,7 @@ impl VersionManager {
                 }
             }
         }
-        
+
         Ok(max_version + 1)
     }
 }

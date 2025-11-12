@@ -1,9 +1,9 @@
-use crate::formula::{CellValue, Evaluator};
-use crate::formula::parser::CellReference;
+use crate::data::{Cell, Sheet};
 use crate::formula::dependency::{col_to_letter, letter_to_col};
-use crate::data::{Sheet, Cell};
-use std::collections::HashMap;
+use crate::formula::parser::CellReference;
+use crate::formula::{CellValue, Evaluator};
 use regex::Regex;
+use std::collections::HashMap;
 
 // Import the global DATA_STORE from commands module
 use crate::commands::DATA_STORE;
@@ -26,11 +26,27 @@ pub enum FillDirection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FillPattern {
-    NumberSequence { start: f64, step: f64 },
-    DateSequence { start: String, increment: i64, unit: String }, // unit: "day", "month", "year", etc.
-    TextPattern { prefix: String, suffix: String, counter: i32, step: i32 },
-    Formula { original_formula: String },
-    Custom { values: Vec<String> },
+    NumberSequence {
+        start: f64,
+        step: f64,
+    },
+    DateSequence {
+        start: String,
+        increment: i64,
+        unit: String,
+    }, // unit: "day", "month", "year", etc.
+    TextPattern {
+        prefix: String,
+        suffix: String,
+        counter: i32,
+        step: i32,
+    },
+    Formula {
+        original_formula: String,
+    },
+    Custom {
+        values: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -144,20 +160,32 @@ impl AutoFiller {
     }
 
     /// Fill with series logic (pattern detection and generation)
-    fn fill_range_series(&mut self, sheet: &mut Sheet, source_range: &AutoFillRange, target_range: &AutoFillRange) -> Result<(), String> {
+    fn fill_range_series(
+        &mut self,
+        sheet: &mut Sheet,
+        source_range: &AutoFillRange,
+        target_range: &AutoFillRange,
+    ) -> Result<(), String> {
         // Use the existing fill_range implementation since it already handles patterns
         self.fill_range(sheet, source_range, target_range)
     }
 
     /// Fill values only (no formulas)
-    fn fill_values_only(&mut self, sheet: &mut Sheet, source_range: &AutoFillRange, target_range: &AutoFillRange) -> Result<(), String> {
+    fn fill_values_only(
+        &mut self,
+        sheet: &mut Sheet,
+        source_range: &AutoFillRange,
+        target_range: &AutoFillRange,
+    ) -> Result<(), String> {
         let pattern = self.detect_pattern(sheet, source_range);
         let total_cells = if source_range.start_row == source_range.end_row {
             target_range.end_col - target_range.start_col + 1
         } else if source_range.start_col == source_range.end_col {
             target_range.end_row - target_range.start_row + 1
         } else {
-            return Err("Only single row or single column ranges are supported for autofill".to_string());
+            return Err(
+                "Only single row or single column ranges are supported for autofill".to_string(),
+            );
         };
 
         let values = self.generate_fill_values(&pattern, total_cells);
@@ -166,26 +194,30 @@ impl AutoFiller {
             // Fill right with values only
             for (i, value) in values.iter().enumerate() {
                 let col = target_range.start_col + i;
-                
+
                 // Get source cell to preserve metadata but with value only
                 let mut new_cell = Cell::new_value(value.clone());
-                if let Some(src_cell) = sheet.get_cell(source_range.start_row, source_range.start_col) {
+                if let Some(src_cell) =
+                    sheet.get_cell(source_range.start_row, source_range.start_col)
+                {
                     new_cell.metadata = src_cell.metadata.clone();
                 }
-                
+
                 sheet.set_cell(target_range.start_row, col, new_cell);
             }
         } else if source_range.start_col == source_range.end_col {
             // Fill down with values only
             for (i, value) in values.iter().enumerate() {
                 let row = target_range.start_row + i;
-                
+
                 // Get source cell to preserve metadata but with value only
                 let mut new_cell = Cell::new_value(value.clone());
-                if let Some(src_cell) = sheet.get_cell(source_range.start_row, source_range.start_col) {
+                if let Some(src_cell) =
+                    sheet.get_cell(source_range.start_row, source_range.start_col)
+                {
                     new_cell.metadata = src_cell.metadata.clone();
                 }
-                
+
                 sheet.set_cell(row, target_range.start_col, new_cell);
             }
         }
@@ -194,11 +226,18 @@ impl AutoFiller {
     }
 
     /// Fill formats only (no values)
-    fn fill_formats_only(&mut self, sheet: &mut Sheet, source_range: &AutoFillRange, target_range: &AutoFillRange) -> Result<(), String> {
+    fn fill_formats_only(
+        &mut self,
+        sheet: &mut Sheet,
+        source_range: &AutoFillRange,
+        target_range: &AutoFillRange,
+    ) -> Result<(), String> {
         // Only copy the format information, not the values
-        
+
         // Get the source cell's format
-        let source_format = if let Some(src_cell) = sheet.get_cell(source_range.start_row, source_range.start_col) {
+        let source_format = if let Some(src_cell) =
+            sheet.get_cell(source_range.start_row, source_range.start_col)
+        {
             src_cell.metadata.format.clone()
         } else {
             None
@@ -214,38 +253,40 @@ impl AutoFiller {
             // Fill right with formats only
             for i in 0..(target_range.end_col - target_range.start_col + 1) {
                 let col = target_range.start_col + i;
-                
+
                 // Get existing cell or create a new one
-                let mut cell = sheet.get_cell(target_range.start_row, col)
+                let mut cell = sheet
+                    .get_cell(target_range.start_row, col)
                     .cloned()
                     .unwrap_or_else(|| Cell::new_value("".to_string()));
-                
+
                 // Update only the format
                 if cell.metadata.format.is_none() {
                     cell.metadata.format = Some(format_to_copy.clone());
                 } else if let Some(ref mut format) = cell.metadata.format {
                     *format = format_to_copy.clone();
                 }
-                
+
                 sheet.set_cell(target_range.start_row, col, cell);
             }
         } else if source_range.start_col == source_range.end_col {
             // Fill down with formats only
             for i in 0..(target_range.end_row - target_range.start_row + 1) {
                 let row = target_range.start_row + i;
-                
+
                 // Get existing cell or create a new one
-                let mut cell = sheet.get_cell(row, target_range.start_col)
+                let mut cell = sheet
+                    .get_cell(row, target_range.start_col)
                     .cloned()
                     .unwrap_or_else(|| Cell::new_value("".to_string()));
-                
+
                 // Update only the format
                 if cell.metadata.format.is_none() {
                     cell.metadata.format = Some(format_to_copy.clone());
                 } else if let Some(ref mut format) = cell.metadata.format {
                     *format = format_to_copy.clone();
                 }
-                
+
                 sheet.set_cell(row, target_range.start_col, cell);
             }
         }
@@ -256,7 +297,9 @@ impl AutoFiller {
     /// Detect the pattern from a source range
     pub fn detect_pattern(&self, sheet: &Sheet, source_range: &AutoFillRange) -> FillPattern {
         // If range is a single cell, return the value
-        if source_range.start_row == source_range.end_row && source_range.start_col == source_range.end_col {
+        if source_range.start_row == source_range.end_row
+            && source_range.start_col == source_range.end_col
+        {
             let cell = sheet.get_cell(source_range.start_row, source_range.start_col);
             if let Some(cell) = cell {
                 if cell.is_formula {
@@ -280,7 +323,9 @@ impl AutoFiller {
                         };
                     }
                     // Try to parse as text pattern with number suffix
-                    else if let Some((prefix, suffix, counter, step)) = Self::parse_text_pattern(&cell.display_value) {
+                    else if let Some((prefix, suffix, counter, step)) =
+                        Self::parse_text_pattern(&cell.display_value)
+                    {
                         return FillPattern::TextPattern {
                             prefix,
                             suffix,
@@ -297,13 +342,15 @@ impl AutoFiller {
                 }
             } else {
                 // Empty cell
-                return FillPattern::Custom { values: vec!["".to_string()] };
+                return FillPattern::Custom {
+                    values: vec!["".to_string()],
+                };
             }
         }
 
         // For multiple cells, analyze the sequence
         let mut values: Vec<String> = Vec::new();
-        
+
         if source_range.start_row == source_range.end_row {
             // Horizontal range (fill right)
             for col in source_range.start_col..=source_range.end_col {
@@ -318,8 +365,11 @@ impl AutoFiller {
             }
         } else {
             // Complex range - for now, just fill with the first value
-            let cell_value = sheet.get_cell_display_value(source_range.start_row, source_range.start_col);
-            return FillPattern::Custom { values: vec![cell_value] };
+            let cell_value =
+                sheet.get_cell_display_value(source_range.start_row, source_range.start_col);
+            return FillPattern::Custom {
+                values: vec![cell_value],
+            };
         }
 
         // Analyze the sequence to determine the pattern
@@ -327,10 +377,7 @@ impl AutoFiller {
             // Check for number sequence
             if let Some(step) = self.analyze_number_sequence(&values) {
                 if let Ok(start) = values[0].parse::<f64>() {
-                    return FillPattern::NumberSequence {
-                        start,
-                        step,
-                    };
+                    return FillPattern::NumberSequence { start, step };
                 }
             }
 
@@ -366,7 +413,7 @@ impl AutoFiller {
 
         let mut steps = Vec::new();
         for i in 1..values.len() {
-            if let (Ok(prev), Ok(curr)) = (values[i-1].parse::<f64>(), values[i].parse::<f64>()) {
+            if let (Ok(prev), Ok(curr)) = (values[i - 1].parse::<f64>(), values[i].parse::<f64>()) {
                 let step = curr - prev;
                 steps.push(step);
             } else {
@@ -460,7 +507,7 @@ impl AutoFiller {
             let prefix = caps.get(1).map_or("", |m| m.as_str()).to_string();
             let number_str = caps.get(2).map_or("", |m| m.as_str());
             let suffix = caps.get(3).map_or("", |m| m.as_str()).to_string();
-            
+
             if let Ok(counter) = number_str.parse::<i32>() {
                 return Some((prefix, suffix, counter, 1));
             }
@@ -483,7 +530,7 @@ impl AutoFiller {
             if values.len() >= 2 {
                 if let Some((_, _, second_counter, _)) = Self::parse_text_pattern(&values[1]) {
                     let step = second_counter - first_counter;
-                    
+
                     // Verify the pattern continues consistently
                     for i in 2..values.len() {
                         if let Some((p, s, counter, _)) = Self::parse_text_pattern(&values[i]) {
@@ -495,7 +542,7 @@ impl AutoFiller {
                             return None; // Not following same pattern
                         }
                     }
-                    
+
                     return Some((prefix, suffix, first_counter, step));
                 }
             }
@@ -520,7 +567,11 @@ impl AutoFiller {
                 }
                 values
             }
-            FillPattern::DateSequence { start, increment, unit: _ } => {
+            FillPattern::DateSequence {
+                start,
+                increment,
+                unit: _,
+            } => {
                 let mut values = Vec::new();
                 if let Some(start_date) = Self::parse_iso_date(start) {
                     for i in 0..count {
@@ -535,7 +586,12 @@ impl AutoFiller {
                 }
                 values
             }
-            FillPattern::TextPattern { prefix, suffix, counter, step } => {
+            FillPattern::TextPattern {
+                prefix,
+                suffix,
+                counter,
+                step,
+            } => {
                 let mut values = Vec::new();
                 for i in 0..count {
                     let new_counter = counter + (step * i as i32);
@@ -548,7 +604,9 @@ impl AutoFiller {
                 // This will be handled separately in the fill function
                 vec![original_formula.clone(); count]
             }
-            FillPattern::Custom { values: source_values } => {
+            FillPattern::Custom {
+                values: source_values,
+            } => {
                 // Cycle through the source values if we need more than we have
                 let mut result = Vec::new();
                 for i in 0..count {
@@ -561,9 +619,14 @@ impl AutoFiller {
     }
 
     /// Fill a range based on the detected pattern, adjusting formulas as needed
-    pub fn fill_range(&mut self, sheet: &mut Sheet, source_range: &AutoFillRange, target_range: &AutoFillRange) -> Result<(), String> {
+    pub fn fill_range(
+        &mut self,
+        sheet: &mut Sheet,
+        source_range: &AutoFillRange,
+        target_range: &AutoFillRange,
+    ) -> Result<(), String> {
         let pattern = self.detect_pattern(sheet, source_range);
-        
+
         // Calculate how many values we need to generate
         let total_cells = if source_range.start_row == source_range.end_row {
             // Horizontal fill (fill right)
@@ -572,14 +635,18 @@ impl AutoFiller {
             // Vertical fill (fill down)
             target_range.end_row - target_range.start_row + 1
         } else {
-            return Err("Only single row or single column ranges are supported for autofill".to_string());
+            return Err(
+                "Only single row or single column ranges are supported for autofill".to_string(),
+            );
         };
-        
+
         let values = self.generate_fill_values(&pattern, total_cells);
-        
+
         // Fill the target cells
         match &pattern {
-            FillPattern::Formula { original_formula: _ } => {
+            FillPattern::Formula {
+                original_formula: _,
+            } => {
                 // Handle formula references with relative adjustments
                 self.fill_formulas(sheet, source_range, target_range, &values)?;
             }
@@ -590,14 +657,18 @@ impl AutoFiller {
                     for (i, value) in values.iter().enumerate() {
                         let col = target_range.start_col + i;
                         let mut cell = Cell::new_value(value.clone());
-                        
+
                         // Preserve formatting from the source cell if available
-                        if source_range.start_row < sheet.row_count && source_range.start_col < sheet.col_count {
-                            if let Some(src_cell) = sheet.get_cell(source_range.start_row, source_range.start_col) {
+                        if source_range.start_row < sheet.row_count
+                            && source_range.start_col < sheet.col_count
+                        {
+                            if let Some(src_cell) =
+                                sheet.get_cell(source_range.start_row, source_range.start_col)
+                            {
                                 cell.metadata = src_cell.metadata.clone();
                             }
                         }
-                        
+
                         sheet.set_cell(target_range.start_row, col, cell);
                     }
                 } else if source_range.start_col == source_range.end_col {
@@ -605,131 +676,174 @@ impl AutoFiller {
                     for (i, value) in values.iter().enumerate() {
                         let row = target_range.start_row + i;
                         let mut cell = Cell::new_value(value.clone());
-                        
+
                         // Preserve formatting from the source cell if available
-                        if source_range.start_row < sheet.row_count && source_range.start_col < sheet.col_count {
-                            if let Some(src_cell) = sheet.get_cell(source_range.start_row, source_range.start_col) {
+                        if source_range.start_row < sheet.row_count
+                            && source_range.start_col < sheet.col_count
+                        {
+                            if let Some(src_cell) =
+                                sheet.get_cell(source_range.start_row, source_range.start_col)
+                            {
                                 cell.metadata = src_cell.metadata.clone();
                             }
                         }
-                        
+
                         sheet.set_cell(row, target_range.start_col, cell);
                     }
                 }
             }
         }
-        
+
         Ok(())
     }
 
     /// Fill formulas with adjusted relative references
-    fn fill_formulas(&mut self, sheet: &mut Sheet, source_range: &AutoFillRange, target_range: &AutoFillRange, values: &[String]) -> Result<(), String> {
+    fn fill_formulas(
+        &mut self,
+        sheet: &mut Sheet,
+        source_range: &AutoFillRange,
+        target_range: &AutoFillRange,
+        values: &[String],
+    ) -> Result<(), String> {
         // Get the original formula from the source
         let original_cell_opt = sheet.get_cell(source_range.start_row, source_range.start_col);
         if original_cell_opt.is_none() {
             return Ok(());
         }
-        
+
         let original_cell = original_cell_opt.unwrap();
         if !original_cell.is_formula {
             return Ok(()); // Not a formula, shouldn't be handled here
         }
-        
+
         // Store the original cell data we need to avoid borrow checker issues
         let original_formula = original_cell.raw_value.clone();
         let original_metadata = original_cell.metadata.clone();
-        
+
         // For each target cell, adjust the formula references based on relative position
         if source_range.start_row == source_range.end_row {
             // Fill right
             for (i, _value) in values.iter().enumerate() {
                 let col = target_range.start_col + i;
-                
+
                 // Calculate offset from source
                 let col_offset = col as i32 - source_range.start_col as i32;
-                
+
                 // Get the original formula and adjust references
-                let adjusted_formula = self.adjust_formula_references(&original_formula, 0, col_offset, sheet)?;
-                
+                let adjusted_formula =
+                    self.adjust_formula_references(&original_formula, 0, col_offset, sheet)?;
+
                 // Parse and evaluate the formula
                 let mut parser = crate::formula::parser::Parser::new(adjusted_formula.clone());
-                let tokens = parser.tokenize().map_err(|e| format!("Parse error: {:?}", e))?;
-                
+                let tokens = parser
+                    .tokenize()
+                    .map_err(|e| format!("Parse error: {:?}", e))?;
+
                 let mut evaluator = Evaluator::new(tokens);
-                let ast = evaluator.parse().map_err(|e| format!("Parse error: {:?}", e))?;
-                
+                let ast = evaluator
+                    .parse()
+                    .map_err(|e| format!("Parse error: {:?}", e))?;
+
                 // Build cell values for evaluation
                 let cell_values = self.build_cell_values_map(sheet);
                 let data_store = DATA_STORE.lock().unwrap();
                 let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
                 let named_ranges = &workbook.named_ranges;
-                
+
                 // Evaluate the formula to get display value
                 let result = evaluator
-                    .evaluate_with_named_ranges(&ast, &cell_values, Some(named_ranges), Some(&sheet.id))
-                    .unwrap_or(crate::formula::CellValue::Error(crate::formula::error::FormulaError::ValueError));
+                    .evaluate_with_named_ranges(
+                        &ast,
+                        &cell_values,
+                        Some(named_ranges),
+                        Some(&sheet.id),
+                    )
+                    .unwrap_or(crate::formula::CellValue::Error(
+                        crate::formula::error::FormulaError::ValueError,
+                    ));
                 let display_value = self.cell_value_to_string(&result);
-                
+
                 // Preserve original cell metadata
                 let mut new_cell = Cell::new_formula(adjusted_formula, ast, display_value);
                 new_cell.metadata = original_metadata.clone();
-                
+
                 sheet.set_cell(target_range.start_row, col, new_cell);
             }
         } else if source_range.start_col == source_range.end_col {
             // Fill down
             for (i, _value) in values.iter().enumerate() {
                 let row = target_range.start_row + i;
-                
+
                 // Calculate offset from source
                 let row_offset = row as i32 - source_range.start_row as i32;
-                
+
                 // Get the original formula and adjust references
-                let adjusted_formula = self.adjust_formula_references(&original_formula, row_offset, 0, sheet)?;
-                
+                let adjusted_formula =
+                    self.adjust_formula_references(&original_formula, row_offset, 0, sheet)?;
+
                 // Parse and evaluate the formula
                 let mut parser = crate::formula::parser::Parser::new(adjusted_formula.clone());
-                let tokens = parser.tokenize().map_err(|e| format!("Parse error: {:?}", e))?;
-                
+                let tokens = parser
+                    .tokenize()
+                    .map_err(|e| format!("Parse error: {:?}", e))?;
+
                 let mut evaluator = Evaluator::new(tokens);
-                let ast = evaluator.parse().map_err(|e| format!("Parse error: {:?}", e))?;
+                let ast = evaluator
+                    .parse()
+                    .map_err(|e| format!("Parse error: {:?}", e))?;
                 // Build cell values for evaluation
                 let cell_values = self.build_cell_values_map(sheet);
                 let data_store = DATA_STORE.lock().unwrap();
                 let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
                 let named_ranges = &workbook.named_ranges;
-                
+
                 let result = evaluator
-                    .evaluate_with_named_ranges(&ast, &cell_values, Some(named_ranges), Some(&sheet.id))
-                    .unwrap_or(crate::formula::CellValue::Error(crate::formula::error::FormulaError::ValueError));
-                
+                    .evaluate_with_named_ranges(
+                        &ast,
+                        &cell_values,
+                        Some(named_ranges),
+                        Some(&sheet.id),
+                    )
+                    .unwrap_or(crate::formula::CellValue::Error(
+                        crate::formula::error::FormulaError::ValueError,
+                    ));
+
                 let display_value = self.cell_value_to_string(&result);
-                
+
                 // Preserve original cell metadata
                 let mut new_cell = Cell::new_formula(adjusted_formula, ast, display_value);
                 new_cell.metadata = original_metadata.clone();
-                
+
                 sheet.set_cell(row, target_range.start_col, new_cell);
             }
         }
-        
+
         Ok(())
     }
 
     /// Adjust formula references based on row and column offsets
-    fn adjust_formula_references(&self, formula: &str, row_offset: i32, col_offset: i32, _sheet: &Sheet) -> Result<String, String> {
+    fn adjust_formula_references(
+        &self,
+        formula: &str,
+        row_offset: i32,
+        col_offset: i32,
+        _sheet: &Sheet,
+    ) -> Result<String, String> {
         // Create a temporary parser to tokenize the formula and properly identify cell references
         let mut parser = crate::formula::parser::Parser::new(formula.to_string());
-        let tokens = parser.tokenize().map_err(|e| format!("Tokenize error: {:?}", e))?;
-        
+        let tokens = parser
+            .tokenize()
+            .map_err(|e| format!("Tokenize error: {:?}", e))?;
+
         let mut result = String::new();
         let mut pos = 0; // Position in the original formula string
-        
+
         for token in &tokens {
             match &token.token_type {
                 crate::formula::parser::TokenType::CellRef(cell_ref) => {
                     // Get the cell reference and adjust it based on offsets
-                    let adjusted_ref = self.adjust_cell_reference(cell_ref, row_offset, col_offset)?;
+                    let adjusted_ref =
+                        self.adjust_cell_reference(cell_ref, row_offset, col_offset)?;
                     result.push_str(&adjusted_ref);
                 }
                 _ => {
@@ -737,8 +851,12 @@ impl AutoFiller {
                     // Note: We need to know the actual text of the token in the original formula
                     // For now, we'll recreate based on token type
                     match &token.token_type {
-                        crate::formula::parser::TokenType::Number(n) => result.push_str(&n.to_string()),
-                        crate::formula::parser::TokenType::String(s) => result.push_str(&format!("\"{}\"", s)),
+                        crate::formula::parser::TokenType::Number(n) => {
+                            result.push_str(&n.to_string())
+                        }
+                        crate::formula::parser::TokenType::String(s) => {
+                            result.push_str(&format!("\"{}\"", s))
+                        }
                         crate::formula::parser::TokenType::Identifier(id) => result.push_str(id),
                         crate::formula::parser::TokenType::Function(func) => result.push_str(func),
                         crate::formula::parser::TokenType::Operator(op) => {
@@ -766,36 +884,51 @@ impl AutoFiller {
                         crate::formula::parser::TokenType::Semicolon => result.push(';'),
                         crate::formula::parser::TokenType::Colon => result.push(':'),
                         crate::formula::parser::TokenType::EOF => break, // Don't add EOF to result
-                        _ => {} // Skip other tokens if any
+                        _ => {}                                          // Skip other tokens if any
                     }
                 }
             }
         }
-        
+
         Ok(result)
     }
 
     /// Adjust a single cell reference based on offsets
-    fn adjust_cell_reference(&self, cell_ref: &CellReference, row_offset: i32, col_offset: i32) -> Result<String, String> {
+    fn adjust_cell_reference(
+        &self,
+        cell_ref: &CellReference,
+        row_offset: i32,
+        col_offset: i32,
+    ) -> Result<String, String> {
         // Extract row number from the string representation
-        let row = cell_ref.row.parse::<usize>().map_err(|_| "Invalid row number".to_string())?;
+        let row = cell_ref
+            .row
+            .parse::<usize>()
+            .map_err(|_| "Invalid row number".to_string())?;
         // Convert column string to number
         let col = parse_col_letter(&cell_ref.col)?;
-        
+
         // Adjust only non-absolute references
-        let new_col = if cell_ref.col_absolute { col } else { 
-            (col as i32 + col_offset).max(0) as usize 
+        let new_col = if cell_ref.col_absolute {
+            col
+        } else {
+            (col as i32 + col_offset).max(0) as usize
         };
-        let new_row = if cell_ref.row_absolute { row } else { 
-            (row as i32 + row_offset).max(1) as usize 
+        let new_row = if cell_ref.row_absolute {
+            row
+        } else {
+            (row as i32 + row_offset).max(1) as usize
         };
-        
+
         // Format the result with absolute indicators preserved
         let col_str = col_to_letter(new_col);
         let abs_col_prefix = if cell_ref.col_absolute { "$" } else { "" };
         let abs_row_prefix = if cell_ref.row_absolute { "$" } else { "" };
-        
-        Ok(format!("{}{}{}{}", abs_col_prefix, col_str, abs_row_prefix, new_row))
+
+        Ok(format!(
+            "{}{}{}{}",
+            abs_col_prefix, col_str, abs_row_prefix, new_row
+        ))
     }
 
     /// Build cell values map for evaluation
@@ -836,7 +969,8 @@ impl AutoFiller {
                 } else if arr.len() == 1 {
                     self.cell_value_to_string(&arr[0])
                 } else {
-                    let display_elements: Vec<String> = arr.iter()
+                    let display_elements: Vec<String> = arr
+                        .iter()
                         .take(5)
                         .map(|v| self.cell_value_to_string(v))
                         .collect();

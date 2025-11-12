@@ -14,10 +14,10 @@ pub enum TokenType {
     Operator(Operator),
     LeftParen,
     RightParen,
-    LeftBrace,      // {
-    RightBrace,     // }
+    LeftBrace,  // {
+    RightBrace, // }
     Comma,
-    Semicolon,      // ; used to separate rows in 2D arrays
+    Semicolon, // ; used to separate rows in 2D arrays
     Colon,
     EOF,
 }
@@ -216,7 +216,9 @@ impl Parser {
         }
 
         if self.position == col_start {
-            return Err(FormulaError::ParseError("Expected column letter".to_string()));
+            return Err(FormulaError::ParseError(
+                "Expected column letter".to_string(),
+            ));
         }
 
         let col = self.input[col_start..self.position].to_uppercase();
@@ -296,10 +298,10 @@ impl Parser {
                     // Check for sheet reference (e.g., Sheet1!A1 or 'Sheet Name'!A1)
                     if self.current_char == Some('!') {
                         self.advance(); // consume '!'
-                        
+
                         // Read the cell reference part (e.g., A1)
                         let cell_part = self.read_identifier();
-                        
+
                         if self.is_cell_ref(&cell_part) {
                             let cell_ref = CellReference::from_string(&cell_part)?;
                             tokens.push(Token {
@@ -311,22 +313,30 @@ impl Parser {
                             if self.current_char == Some(':') {
                                 self.advance(); // consume ':'
                                 let range_part = self.read_identifier();
-                                
+
                                 if self.is_cell_ref(&range_part) {
                                     let start_ref = CellReference::from_string(&cell_part)?;
                                     let end_ref = CellReference::from_string(&range_part)?;
                                     tokens.push(Token {
-                                        token_type: TokenType::SheetRange(ident, start_ref, end_ref),
+                                        token_type: TokenType::SheetRange(
+                                            ident, start_ref, end_ref,
+                                        ),
                                         position: pos,
                                     });
                                 } else {
-                                    return Err(FormulaError::ParseError(format!("Invalid range end: {}", range_part)));
+                                    return Err(FormulaError::ParseError(format!(
+                                        "Invalid range end: {}",
+                                        range_part
+                                    )));
                                 }
                             } else {
-                                return Err(FormulaError::ParseError(format!("Invalid cell reference after sheet: {}", cell_part)));
+                                return Err(FormulaError::ParseError(format!(
+                                    "Invalid cell reference after sheet: {}",
+                                    cell_part
+                                )));
                             }
                         }
-                    } 
+                    }
                     // Check if it's a standard cell reference (e.g., A1, B10)
                     else if self.is_cell_ref(&ident) {
                         let cell_ref = CellReference::from_string(&ident)?;
@@ -496,7 +506,10 @@ impl Parser {
                     self.advance();
                 }
                 _ => {
-                    return Err(FormulaError::ParseError(format!("Unexpected character: {}", ch)));
+                    return Err(FormulaError::ParseError(format!(
+                        "Unexpected character: {}",
+                        ch
+                    )));
                 }
             }
         }
