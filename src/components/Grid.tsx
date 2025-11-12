@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { invoke } from "@tauri-apps/api/tauri";
+import { invoke } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Sparkline from "./Sparkline";
 import { CellData, CellFormat, ConditionalFormatResult, ValidationConfig, Comment, FreezePane, Hyperlink, Sparkline as SparklineType } from "../types";

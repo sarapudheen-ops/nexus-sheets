@@ -208,10 +208,10 @@ impl DependencyGraph {
 /// Parse cell reference like "A1" into (col, row)
 pub fn parse_cell_ref(cell_ref: &str) -> Result<(usize, usize), FormulaError> {
     let cell_ref = cell_ref.trim();
-    
+
     // Handle absolute references by removing $ signs
     let cell_ref = cell_ref.replace("$", "");
-    
+
     let mut col_str = String::new();
     let mut row_str = String::new();
     let mut in_row = false;
@@ -330,7 +330,7 @@ mod tests {
         graph.add_dependency(c1.clone(), b1.clone());
 
         let order = graph.topological_sort().unwrap();
-        
+
         // A1 should come before B1, B1 before C1
         let a1_pos = order.iter().position(|c| c == &a1).unwrap();
         let b1_pos = order.iter().position(|c| c == &b1).unwrap();

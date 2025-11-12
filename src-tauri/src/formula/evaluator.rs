@@ -16,7 +16,7 @@ pub enum ExprNode {
     SheetCellRef(String, CellReference), // Sheet name + cell reference like Sheet1!A1
     Range(CellReference, CellReference),
     SheetRange(String, CellReference, CellReference), // Sheet name + range like Sheet1!A1:B10
-    NamedRange(String), // Added for named ranges
+    NamedRange(String),                               // Added for named ranges
     ArrayLiteral(Vec<ExprNode>), // Added for array literals like {1,2,3} or {1;2;3}
     BinaryOp {
         op: Operator,
@@ -41,7 +41,7 @@ pub enum CellValue {
     Boolean(bool),
     Error(FormulaError),
     Empty,
-    Array(Vec<CellValue>),  // Added for array support
+    Array(Vec<CellValue>), // Added for array support
 }
 
 pub struct Evaluator {
@@ -59,10 +59,10 @@ pub struct Evaluator {
 
 #[derive(Debug, Clone)]
 pub enum CalculationStatus {
-    Clean,          // Value is up to date
-    Dirty,          // Needs recalculation
-    InProgress,     // Currently being calculated (to detect circular refs)
-    Error(String),  // Error occurred during evaluation
+    Clean,         // Value is up to date
+    Dirty,         // Needs recalculation
+    InProgress,    // Currently being calculated (to detect circular refs)
+    Error(String), // Error occurred during evaluation
 }
 
 impl Evaluator {
@@ -85,7 +85,7 @@ impl Evaluator {
     /// Check if a cell is marked as dirty (needs recalculation)
     pub fn is_cell_dirty(&self, cell_key: &str) -> bool {
         let dirty_cells = self.dirty_cells.lock().unwrap();
-        *dirty_cells.get(cell_key).unwrap_or(&true)  // Default to dirty if not in cache
+        *dirty_cells.get(cell_key).unwrap_or(&true) // Default to dirty if not in cache
     }
 
     /// Mark a cell as clean (up to date)
@@ -104,7 +104,7 @@ impl Evaluator {
     pub fn clear_cache(&mut self) {
         let mut cache = self.memoization_cache.lock().unwrap();
         cache.clear();
-        
+
         let mut calc_status = self.calculation_status.lock().unwrap();
         calc_status.clear();
     }
@@ -158,14 +158,27 @@ impl Evaluator {
             ExprNode::String(s) => format!("str_{}", s),
             ExprNode::Boolean(b) => format!("bool_{}", b),
             ExprNode::CellRef(cell_ref) => format!("cell_{}", cell_ref.to_string()),
-            ExprNode::Range(start, end) => format!("range_{}_{}", start.to_string(), end.to_string()),
+            ExprNode::Range(start, end) => {
+                format!("range_{}_{}", start.to_string(), end.to_string())
+            }
             ExprNode::NamedRange(name) => format!("named_{}", name),
-            ExprNode::BinaryOp { op, left: _, right: _ } => format!("binary_op_{:?}", op),
+            ExprNode::BinaryOp {
+                op,
+                left: _,
+                right: _,
+            } => format!("binary_op_{:?}", op),
             ExprNode::UnaryOp { op, operand: _ } => format!("unary_op_{:?}", op),
             ExprNode::FunctionCall { name, args: _ } => format!("func_{}", name),
             ExprNode::Error(e) => format!("error_{:?}", e),
-            ExprNode::SheetCellRef(sheet_name, cell_ref) => format!("sheetcell_{}_{}", sheet_name, cell_ref.to_string()),
-            ExprNode::SheetRange(sheet_name, start, end) => format!("sheetrange_{}_{}_{}", sheet_name, start.to_string(), end.to_string()),
+            ExprNode::SheetCellRef(sheet_name, cell_ref) => {
+                format!("sheetcell_{}_{}", sheet_name, cell_ref.to_string())
+            }
+            ExprNode::SheetRange(sheet_name, start, end) => format!(
+                "sheetrange_{}_{}_{}",
+                sheet_name,
+                start.to_string(),
+                end.to_string()
+            ),
             ExprNode::ArrayLiteral(arr) => format!("array_{:?}", arr),
         }
     }
@@ -455,14 +468,14 @@ impl Evaluator {
             TokenType::LeftBrace => {
                 // Handle array literal: {1,2,3} or {1;2;3} or {1,2;3,4}
                 self.advance();
-                
+
                 let mut elements = Vec::new();
-                
+
                 loop {
                     // Parse an expression (for this simple implementation, just parse until comma or semicolon or right brace)
                     let element = self.parse_expression()?;
                     elements.push(element);
-                    
+
                     match &self.current_token().token_type {
                         TokenType::Comma | TokenType::Semicolon => {
                             // Continue to next element
@@ -484,7 +497,7 @@ impl Evaluator {
                         }
                     }
                 }
-                
+
                 Ok(ExprNode::ArrayLiteral(elements))
             }
             _ => Err(FormulaError::ParseError(format!(
@@ -542,7 +555,7 @@ impl Evaluator {
                 // In a real implementation, you would have a reference to the workbook data
                 // and would access the specified sheet's cell
                 let key = cell_ref.to_string();
-                
+
                 // If the requested sheet is not the current sheet, return an error
                 // In a real implementation, you would access the data from the specified sheet
                 if let Some(current_sheet_id) = current_sheet_id {
@@ -605,59 +618,47 @@ impl Evaluator {
             ExprNode::BinaryOp { op, left, right } => {
                 // Generate cache key for binary operations
                 let cache_key = format!("binary_op_{:?}_{:?}_{:?}", op, left, right);
-                
+
                 // Try to get result from cache
                 if let Some(cached_result) = self.get_cached_value(&cache_key) {
                     return Ok(cached_result);
                 }
-                
+
                 // Simplify recursion by creating evaluators for each operand
-                let left_val = self.evaluate_simple(
-                    left,
-                    cell_values,
-                    named_ranges,
-                    current_sheet_id,
-                )?;
-                
-                let right_val = self.evaluate_simple(
-                    right,
-                    cell_values,
-                    named_ranges,
-                    current_sheet_id,
-                )?;
+                let left_val =
+                    self.evaluate_simple(left, cell_values, named_ranges, current_sheet_id)?;
+
+                let right_val =
+                    self.evaluate_simple(right, cell_values, named_ranges, current_sheet_id)?;
 
                 let result = self.evaluate_binary_op(op, &left_val, &right_val);
-                
+
                 // Cache the result
                 if let Ok(ref value) = result {
                     self.cache_value(cache_key, value.clone());
                 }
-                
+
                 result
             }
             ExprNode::UnaryOp { op, operand } => {
                 // Generate cache key for unary operations
                 let cache_key = format!("unary_op_{:?}_{:?}", op, operand);
-                
+
                 // Try to get result from cache
                 if let Some(cached_result) = self.get_cached_value(&cache_key) {
                     return Ok(cached_result);
                 }
-                
-                let val = self.evaluate_simple(
-                    operand,
-                    cell_values,
-                    named_ranges,
-                    current_sheet_id,
-                )?;
-                
+
+                let val =
+                    self.evaluate_simple(operand, cell_values, named_ranges, current_sheet_id)?;
+
                 let result = self.evaluate_unary_op(op, &val);
-                
+
                 // Cache the result
                 if let Ok(ref value) = result {
                     self.cache_value(cache_key, value.clone());
                 }
-                
+
                 result
             }
             ExprNode::FunctionCall { name, args } => {
@@ -666,22 +667,22 @@ impl Evaluator {
                 for arg in args {
                     cache_key.push_str(&format!("_{}", self.generate_simple_cache_key(arg)));
                 }
-                
+
                 // Try to get result from cache
                 if let Some(cached_result) = self.get_cached_value(&cache_key) {
                     return Ok(cached_result);
                 }
-                
+
                 // Simplified function evaluation avoidingborrow issues
                 // Don't try to share cache for nested evaluated expressions for now
                 let (functions, memoization_cache, dirty_cells, calculation_status, throttle) = (
-                    self.functions.clone(), 
+                    self.functions.clone(),
                     Arc::clone(&self.memoization_cache),
                     Arc::clone(&self.dirty_cells),
                     Arc::clone(&self.calculation_status),
-                    self.throttle.clone()
+                    self.throttle.clone(),
                 );
-                
+
                 // Evaluate arguments without caching nested calls
                 let mut evaluated_args = Vec::new();
                 for arg in args {
@@ -694,10 +695,15 @@ impl Evaluator {
                         calculation_status: Arc::clone(&calculation_status),
                         throttle: throttle.clone(),
                     };
-                    let val = evaluator.evaluate_simple(arg, cell_values, named_ranges, current_sheet_id)?;
+                    let val = evaluator.evaluate_simple(
+                        arg,
+                        cell_values,
+                        named_ranges,
+                        current_sheet_id,
+                    )?;
                     evaluated_args.push(val);
                 }
-                
+
                 // Reuse this evaluator to call the function
                 let result = {
                     let mut evaluator = Evaluator {
@@ -719,14 +725,14 @@ impl Evaluator {
                                 }
                             }
                             Ok(CellValue::Number(sum))
-                        },
+                        }
                         "COUNT" => {
                             let mut count = 0.0;
                             for _arg in &evaluated_args {
                                 count += 1.0;
                             }
                             Ok(CellValue::Number(count))
-                        },
+                        }
                         "AVERAGE" => {
                             let mut sum = 0.0;
                             let mut count = 0.0;
@@ -741,16 +747,16 @@ impl Evaluator {
                             } else {
                                 Err(FormulaError::DivByZero)
                             }
-                        },
-                        _ => Err(FormulaError::NameError) // Unknown function
+                        }
+                        _ => Err(FormulaError::NameError), // Unknown function
                     }
                 };
-                
+
                 // Cache the result
                 if let Ok(ref value) = result {
                     self.cache_value(cache_key.clone(), value.clone());
                 }
-                
+
                 return result;
             }
             ExprNode::ArrayLiteral(elements) => {
@@ -787,7 +793,7 @@ impl Evaluator {
         &mut self,
         node: &ExprNode,
         cell_values: &HashMap<String, CellValue>,
-        cell_key: Option<&str>,  // Key for the cell being evaluated (for dirty flag tracking)
+        cell_key: Option<&str>, // Key for the cell being evaluated (for dirty flag tracking)
         named_ranges: Option<&HashMap<String, crate::data::NamedRange>>,
         current_sheet_id: Option<&str>,
     ) -> Result<CellValue, FormulaError> {
@@ -814,7 +820,7 @@ impl Evaluator {
                     }
                 }
             }
-            
+
             // Mark cell as in progress to detect circular references
             self.mark_cell_in_progress(key);
         }
@@ -838,7 +844,7 @@ impl Evaluator {
                 // In a real implementation, you would have a reference to the workbook data
                 // and would access the specified sheet's cell
                 let key = cell_ref.to_string();
-                
+
                 // If the requested sheet is not the current sheet, return an error
                 // In a real implementation, this would require access to the full workbook structure
                 Ok(CellValue::Empty)
@@ -971,7 +977,7 @@ impl Evaluator {
                     )?;
                     evaluated_args.push(val);
                 }
-                
+
                 // Simplified function evaluation avoiding borrow issues
                 let result = match name.to_uppercase().as_str() {
                     "SUM" => {
@@ -982,14 +988,14 @@ impl Evaluator {
                             }
                         }
                         Ok(CellValue::Number(sum))
-                    },
+                    }
                     "COUNT" => {
                         let mut count = 0.0;
                         for _arg in &evaluated_args {
                             count += 1.0;
                         }
                         Ok(CellValue::Number(count))
-                    },
+                    }
                     "AVERAGE" => {
                         let mut sum = 0.0;
                         let mut count = 0.0;
@@ -1004,8 +1010,8 @@ impl Evaluator {
                         } else {
                             Err(FormulaError::DivByZero)
                         }
-                    },
-                    _ => Err(FormulaError::NameError) // Unknown function
+                    }
+                    _ => Err(FormulaError::NameError), // Unknown function
                 };
 
                 // Cache the result
@@ -1032,7 +1038,7 @@ impl Evaluator {
             }
             ExprNode::Error(e) => Err(e.clone()),
         };
-        
+
         // If cell_key was provided and evaluation was successful, mark as clean
         if let (Some(key), Ok(_)) = (cell_key, &result) {
             self.mark_cell_calculated(key);
@@ -1143,11 +1149,19 @@ impl Evaluator {
                 // Element-wise addition
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     let new_val = match self.add(left_val, right_val) {
                         Ok(v) => v,
                         Err(e) => return Err(e),
@@ -1190,11 +1204,19 @@ impl Evaluator {
                 // Element-wise subtraction
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     let new_val = match self.subtract(left_val, right_val) {
                         Ok(v) => v,
                         Err(e) => return Err(e),
@@ -1237,11 +1259,19 @@ impl Evaluator {
                 // Element-wise multiplication
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     let new_val = match self.multiply(left_val, right_val) {
                         Ok(v) => v,
                         Err(e) => return Err(e),
@@ -1290,11 +1320,19 @@ impl Evaluator {
                 // Element-wise division
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     let new_val = match self.divide(left_val, right_val) {
                         Ok(v) => v,
                         Err(e) => return Err(e), // This includes DivByZero if needed
@@ -1337,11 +1375,19 @@ impl Evaluator {
                 // Element-wise power
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     let new_val = match self.power(left_val, right_val) {
                         Ok(v) => v,
                         Err(e) => return Err(e),
@@ -1389,11 +1435,19 @@ impl Evaluator {
                 // Element-wise comparison
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     let bool_val = match self.equal(left_val, right_val) {
                         Ok(CellValue::Boolean(b)) => b,
                         Ok(_) => false, // If comparison doesn't return boolean, treat as false
@@ -1450,17 +1504,35 @@ impl Evaluator {
     fn concat(&self, left: &CellValue, right: &CellValue) -> Result<CellValue, FormulaError> {
         match (left, right) {
             // Standard concatenation
-            (CellValue::String(s1), CellValue::String(s2)) => Ok(CellValue::String(format!("{}{}", s1, s2))),
-            (CellValue::String(s), CellValue::Number(n)) => Ok(CellValue::String(format!("{}{}", s, n))),
-            (CellValue::String(s), CellValue::Boolean(b)) => Ok(CellValue::String(format!("{}{}", s, b))),
+            (CellValue::String(s1), CellValue::String(s2)) => {
+                Ok(CellValue::String(format!("{}{}", s1, s2)))
+            }
+            (CellValue::String(s), CellValue::Number(n)) => {
+                Ok(CellValue::String(format!("{}{}", s, n)))
+            }
+            (CellValue::String(s), CellValue::Boolean(b)) => {
+                Ok(CellValue::String(format!("{}{}", s, b)))
+            }
             (CellValue::String(s), CellValue::Empty) => Ok(CellValue::String(s.clone())),
-            (CellValue::Number(n), CellValue::String(s)) => Ok(CellValue::String(format!("{}{}", n, s))),
-            (CellValue::Number(n1), CellValue::Number(n2)) => Ok(CellValue::String(format!("{}{}", n1, n2))),
-            (CellValue::Number(n), CellValue::Boolean(b)) => Ok(CellValue::String(format!("{}{}", n, b))),
+            (CellValue::Number(n), CellValue::String(s)) => {
+                Ok(CellValue::String(format!("{}{}", n, s)))
+            }
+            (CellValue::Number(n1), CellValue::Number(n2)) => {
+                Ok(CellValue::String(format!("{}{}", n1, n2)))
+            }
+            (CellValue::Number(n), CellValue::Boolean(b)) => {
+                Ok(CellValue::String(format!("{}{}", n, b)))
+            }
             (CellValue::Number(n), CellValue::Empty) => Ok(CellValue::String(n.to_string())),
-            (CellValue::Boolean(b), CellValue::String(s)) => Ok(CellValue::String(format!("{}{}", b, s))),
-            (CellValue::Boolean(b), CellValue::Number(n)) => Ok(CellValue::String(format!("{}{}", b, n))),
-            (CellValue::Boolean(b1), CellValue::Boolean(b2)) => Ok(CellValue::String(format!("{}{}", b1, b2))),
+            (CellValue::Boolean(b), CellValue::String(s)) => {
+                Ok(CellValue::String(format!("{}{}", b, s)))
+            }
+            (CellValue::Boolean(b), CellValue::Number(n)) => {
+                Ok(CellValue::String(format!("{}{}", b, n)))
+            }
+            (CellValue::Boolean(b1), CellValue::Boolean(b2)) => {
+                Ok(CellValue::String(format!("{}{}", b1, b2)))
+            }
             (CellValue::Boolean(b), CellValue::Empty) => Ok(CellValue::String(b.to_string())),
             (CellValue::Empty, CellValue::String(s)) => Ok(CellValue::String(s.clone())),
             (CellValue::Empty, CellValue::Number(n)) => Ok(CellValue::String(n.to_string())),
@@ -1551,11 +1623,19 @@ impl Evaluator {
                 // Element-wise concatenation
                 let mut result = Vec::new();
                 let max_len = std::cmp::max(left_arr.len(), right_arr.len());
-                
+
                 for i in 0..max_len {
-                    let left_val = if i < left_arr.len() { &left_arr[i] } else { &CellValue::Empty };
-                    let right_val = if i < right_arr.len() { &right_arr[i] } else { &CellValue::Empty };
-                    
+                    let left_val = if i < left_arr.len() {
+                        &left_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+                    let right_val = if i < right_arr.len() {
+                        &right_arr[i]
+                    } else {
+                        &CellValue::Empty
+                    };
+
                     match self.concat(left_val, right_val) {
                         Ok(concatenated) => result.push(concatenated),
                         Err(e) => return Err(e),

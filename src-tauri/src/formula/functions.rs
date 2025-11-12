@@ -219,7 +219,7 @@ impl FunctionRegistry {
 
         // Register database functions
         self.register_database_functions();
-        
+
         // Register array functions
         self.register_array_functions();
     }
@@ -1200,10 +1200,8 @@ impl FunctionRegistry {
         cell_values: &HashMap<String, CellValue>,
         evaluator: &mut Evaluator,
     ) -> Result<CellValue, FormulaError> {
-        let find_text =
-            self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
-        let within_text =
-            self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
+        let find_text = self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
+        let within_text = self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
 
         let start_pos = if args.len() > 2 {
             match evaluator.evaluate(&args[2], cell_values)? {
@@ -1239,10 +1237,8 @@ impl FunctionRegistry {
         cell_values: &HashMap<String, CellValue>,
         evaluator: &mut Evaluator,
     ) -> Result<CellValue, FormulaError> {
-        let find_text =
-            self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
-        let within_text =
-            self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
+        let find_text = self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
+        let within_text = self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
 
         let start_pos = if args.len() > 2 {
             match evaluator.evaluate(&args[2], cell_values)? {
@@ -1390,8 +1386,7 @@ impl FunctionRegistry {
             return Err(FormulaError::ValueError);
         }
 
-        let delimiter =
-            self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
+        let delimiter = self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
 
         let ignore_empty = match evaluator.evaluate(&args[1], cell_values)? {
             CellValue::Boolean(b) => b,
@@ -1432,10 +1427,8 @@ impl FunctionRegistry {
         evaluator: &mut Evaluator,
     ) -> Result<CellValue, FormulaError> {
         let text = self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
-        let old_text =
-            self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
-        let new_text =
-            self.to_string_value(&evaluator.evaluate(&args[2], cell_values)?);
+        let old_text = self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
+        let new_text = self.to_string_value(&evaluator.evaluate(&args[2], cell_values)?);
 
         let instance_num = if args.len() > 3 {
             match evaluator.evaluate(&args[3], cell_values)? {
@@ -1485,8 +1478,7 @@ impl FunctionRegistry {
         cell_values: &HashMap<String, CellValue>,
         evaluator: &mut Evaluator,
     ) -> Result<CellValue, FormulaError> {
-        let old_text =
-            self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
+        let old_text = self.to_string_value(&evaluator.evaluate(&args[0], cell_values)?);
 
         let start_pos = match evaluator.evaluate(&args[1], cell_values)? {
             CellValue::Number(n) => {
@@ -1508,8 +1500,7 @@ impl FunctionRegistry {
             _ => return Err(FormulaError::ValueError),
         };
 
-        let new_text =
-            self.to_string_value(&evaluator.evaluate(&args[3], cell_values)?);
+        let new_text = self.to_string_value(&evaluator.evaluate(&args[3], cell_values)?);
 
         // Handle UTF-8 characters properly
         let chars: Vec<char> = old_text.chars().collect();
@@ -1529,8 +1520,7 @@ impl FunctionRegistry {
         evaluator: &mut Evaluator,
     ) -> Result<CellValue, FormulaError> {
         let value = evaluator.evaluate(&args[0], cell_values)?;
-        let format =
-            self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
+        let format = self.to_string_value(&evaluator.evaluate(&args[1], cell_values)?);
 
         // Simple format implementation - just handle basic number formatting
         let result = match value {
@@ -4107,9 +4097,7 @@ impl FunctionRegistry {
     ) -> Result<CellValue, FormulaError> {
         match evaluator.evaluate(&args[0], cell_values) {
             Ok(val) => match val {
-                CellValue::Error(FormulaError::NA) => {
-                    evaluator.evaluate(&args[1], cell_values)
-                }
+                CellValue::Error(FormulaError::NA) => evaluator.evaluate(&args[1], cell_values),
                 _ => Ok(val),
             },
             Err(FormulaError::NA) => evaluator.evaluate(&args[1], cell_values),
@@ -5797,11 +5785,13 @@ impl FunctionRegistry {
             CellValue::Array(arr) => {
                 // Create a mutable copy to sort
                 let mut elements = arr.clone();
-                
+
                 // Simple numeric sort - for more complex sorting we'd need comparison functions
                 elements.sort_by(|a, b| {
                     match (a, b) {
-                        (CellValue::Number(n1), CellValue::Number(n2)) => n1.partial_cmp(n2).unwrap_or(std::cmp::Ordering::Equal),
+                        (CellValue::Number(n1), CellValue::Number(n2)) => {
+                            n1.partial_cmp(n2).unwrap_or(std::cmp::Ordering::Equal)
+                        }
                         (CellValue::String(s1), CellValue::String(s2)) => s1.cmp(s2),
                         _ => std::cmp::Ordering::Equal, // Default comparison
                     }
@@ -5835,7 +5825,7 @@ impl FunctionRegistry {
             (CellValue::Array(arr), CellValue::Array(condition_arr)) => {
                 // Filter array based on condition array
                 let mut result = Vec::new();
-                
+
                 for (i, elem) in arr.iter().enumerate() {
                     // Get the corresponding condition value
                     let condition_val = if i < condition_arr.len() {
@@ -5843,13 +5833,13 @@ impl FunctionRegistry {
                     } else {
                         &CellValue::Boolean(false)
                     };
-                    
+
                     // Check if the condition is true
                     if matches!(condition_val, CellValue::Boolean(true)) {
                         result.push(elem.clone());
                     }
                 }
-                
+
                 Ok(CellValue::Array(result))
             }
             (CellValue::Array(arr), CellValue::Boolean(filter_bool)) => {
@@ -5888,7 +5878,7 @@ impl FunctionRegistry {
                 // Remove duplicates while preserving order
                 let mut unique_elements = Vec::new();
                 let mut seen = std::collections::HashSet::new();
-                
+
                 for elem in arr {
                     // Create a simple string representation for comparison
                     let key = match &elem {
@@ -5898,13 +5888,13 @@ impl FunctionRegistry {
                         CellValue::Empty => "empty".to_string(),
                         _ => format!("{:?}", elem), // For complex types
                     };
-                    
+
                     if !seen.contains(&key) {
                         seen.insert(key);
                         unique_elements.push(elem);
                     }
                 }
-                
+
                 Ok(CellValue::Array(unique_elements))
             }
             _ => {
@@ -5963,7 +5953,7 @@ impl FunctionRegistry {
         // Generate the sequence
         let mut result = Vec::new();
         let total_elements = rows * cols;
-        
+
         for i in 0..total_elements {
             let value = start + (i as f64) * step;
             result.push(CellValue::Number(value));
@@ -6001,15 +5991,27 @@ impl FunctionRegistry {
         self.register("SORT", FunctionCategory::Math, 1, Some(1), Self::sort);
         self.register("FILTER", FunctionCategory::Math, 2, Some(2), Self::filter);
         self.register("UNIQUE", FunctionCategory::Math, 1, Some(1), Self::unique);
-        self.register("SEQUENCE", FunctionCategory::Math, 1, Some(4), Self::sequence);
-        self.register("TRANSPOSE", FunctionCategory::Math, 1, Some(1), Self::transpose);
+        self.register(
+            "SEQUENCE",
+            FunctionCategory::Math,
+            1,
+            Some(4),
+            Self::sequence,
+        );
+        self.register(
+            "TRANSPOSE",
+            FunctionCategory::Math,
+            1,
+            Some(1),
+            Self::transpose,
+        );
     }
-    
+
     /// Get all available function names for autocomplete
     pub fn get_all_function_names(&self) -> Vec<String> {
         self.functions.keys().cloned().collect()
     }
-    
+
     /// Get functions that match a prefix for autocomplete
     pub fn get_functions_by_prefix(&self, prefix: &str) -> Vec<String> {
         let upper_prefix = prefix.to_uppercase();
@@ -6019,33 +6021,34 @@ impl FunctionRegistry {
             .cloned()
             .collect()
     }
-    
+
     /// Get all functions with their metadata
     pub fn get_all_functions_with_metadata(&self) -> Vec<(&String, &FunctionMetadata)> {
         self.functions.iter().collect()
     }
-    
+
     /// Get function info for UI (without the implementation function)
     pub fn get_function_info(&self, name: &str) -> Option<FunctionInfo> {
-        self.functions.get(&name.to_uppercase()).map(|metadata| {
-            FunctionInfo {
+        self.functions
+            .get(&name.to_uppercase())
+            .map(|metadata| FunctionInfo {
                 name: metadata.name.clone(),
                 category: metadata.category.clone(),
                 min_args: metadata.min_args,
                 max_args: metadata.max_args,
-            }
-        })
+            })
     }
-    
+
     /// Get all function info for UI (without implementation functions)
     pub fn get_all_function_info(&self) -> Vec<FunctionInfo> {
-        self.functions.values().map(|metadata| {
-            FunctionInfo {
+        self.functions
+            .values()
+            .map(|metadata| FunctionInfo {
                 name: metadata.name.clone(),
                 category: metadata.category.clone(),
                 min_args: metadata.min_args,
                 max_args: metadata.max_args,
-            }
-        }).collect()
+            })
+            .collect()
     }
 }

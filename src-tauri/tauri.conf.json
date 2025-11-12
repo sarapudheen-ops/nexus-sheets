@@ -2,41 +2,34 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
-    "devPath": "http://localhost:5173",
-    "distDir": "../dist"
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173"
   },
-  "package": {
-    "productName": "SpreadsheetApp",
-    "version": "0.1.0"
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png"
+    ]
   },
-  "tauri": {
-    "allowlist": {
-      "all": false,
-      "window": {
-        "all": false,
-        "print": true
-      },
-      "shell": {
-        "all": false,
-        "open": true
-      }
-    },
-    "bundle": {
-      "active": true,
-      "targets": "all",
-      "identifier": "com.spreadsheet.app"
-    },
-    "security": {
-      "csp": null
-    },
+  "productName": "SpreadsheetApp",
+  "mainBinaryName": "SpreadsheetApp",
+  "version": "0.1.0",
+  "identifier": "com.spreadsheet.app",
+  "plugins": {},
+  "app": {
     "windows": [
       {
         "fullscreen": false,
         "resizable": true,
         "title": "Spreadsheet App",
         "width": 1200,
-        "height": 800
+        "height": 800,
+        "useHttpsScheme": true
       }
-    ]
+    ],
+    "security": {
+      "csp": null
+    }
   }
 }
