@@ -13,7 +13,7 @@ import FindReplace from "./components/FindReplace";
 import ChartDialog from "./components/ChartDialog";
 import SheetProtection from "./components/SheetProtection";
 import PrintPreview from "./components/PrintPreview";
-import MenuBar from "./components/MenuBar";
+import Ribbon from "./components/ribbon/Ribbon";
 
 function App() {
   const [sheets, setSheets] = useState<SheetMetadata[]>([]);
@@ -501,19 +501,19 @@ function App() {
 
   return (
     <div className="app">
-      <MenuBar
+      <Ribbon
+        sheetId={activeSheetId}
+        selectedCell={selectedCell ? { row: selectedCell.row, col: selectedCell.col } : null}
+        onFormatApplied={handleFormatApplied}
         onNewSheet={createSheet}
         onOpen={handleImportFile}
         onSave={handleSaveWorkbook}
         onExport={handleExportFile}
-        onPrint={handlePrint}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        onFind={() => setFindReplaceMode("find")}
-        onReplace={() => setFindReplaceMode("replace")}
-        onNameManager={() => setIsNameManagerOpen(true)}
-        onChartDialog={() => setIsChartDialogOpen(true)}
-        onSheetProtection={() => setIsSheetProtectionOpen(true)}
+        onFindReplace={() => setFindReplaceMode("find")}
+        onAddChart={() => setIsChartDialogOpen(true)}
+        onPrint={handlePrint}
       />
       <FormulaBar
         cellRef={getCellRef()}
@@ -523,26 +523,6 @@ function App() {
         onValueChange={setFormulaBarValue}
         onSubmit={handleFormulaBarSubmit}
       />
-      <FormatToolbar
-        sheetId={activeSheetId}
-        selectedCell={
-          selectedCell ? { row: selectedCell.row, col: selectedCell.col } : null
-        }
-        onFormatApplied={handleFormatApplied}
-      />
-      <div className="toolbar">
-        <button className="btn-primary icon-btn" onClick={handleUndo} title="Undo (Ctrl+Z)">↶</button>
-        <button className="btn-primary icon-btn" onClick={handleRedo} title="Redo (Ctrl+Y)">↷</button>
-        <button className="btn-primary icon-btn" onClick={() => setIsNameManagerOpen(true)} title="Name Manager">Nm</button>
-        <button className="btn-primary icon-btn" onClick={() => setFindReplaceMode("find")} title="Find (Ctrl+F)">F</button>
-        <button className="btn-primary icon-btn" onClick={() => setFindReplaceMode("replace")} title="Replace (Ctrl+H)">R</button>
-        <button className="btn-primary icon-btn" onClick={() => setIsChartDialogOpen(true)} title="Create Chart">📊</button>
-        <button className="btn-primary icon-btn" onClick={() => setIsSheetProtectionOpen(true)} title="Sheet Protection">🔒</button>
-        <button className="btn-primary icon-btn" onClick={handleSaveWorkbook} title="Save Workbook">💾</button>
-        <button className="btn-primary icon-btn" onClick={handleImportFile} title="Import File">📥</button>
-        <button className="btn-primary icon-btn" onClick={handleExportFile} title="Export File">📤</button>
-        <button className="btn-primary icon-btn" onClick={handlePrint} title="Print / Export PDF">🖨️</button>
-      </div>
       <Tabs
         sheets={sheets}
         activeSheetId={activeSheetId}

@@ -118,7 +118,11 @@ fn main() {
             get_hyperlinks_in_range,
             get_conditional_formats_range,
             get_validations_range,
-            get_comments_range
+            get_comments_range,
+            copy_cells_to_clipboard,
+            cut_cells_to_clipboard,
+            paste_from_clipboard,
+            get_clipboard_data
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
