@@ -115,7 +115,10 @@ fn main() {
             get_keyboard_navigation_help,
             set_accessibility_mode,
             get_cell_hyperlink_with_styling,
-            get_hyperlinks_in_range
+            get_hyperlinks_in_range,
+            get_conditional_formats_range,
+            get_validations_range,
+            get_comments_range
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

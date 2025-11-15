@@ -56,224 +56,628 @@
 
 ### 2.1 Parser Implementation (Rust + pest)
 
+The formula engine uses the pest parser generator to transform Excel-compatible formula strings into an abstract syntax tree (AST). The grammar recognises arithmetic, comparison, logical operators, function calls, cell references, ranges, and literals while preserving absolute (`$A$1`) and mixed references. During parsing the lexer tokenises the input, the parser applies the PEG grammar, and the AST builder produces strongly typed nodes that downstream components can evaluate.
 
-h worlds.
- best of botg theI, providineb-based Urn wmodea maintaining hile ance wormive perfri for naterages Tau design lev
-Theure
-n architectugiplExtensible liance
-- lity compcessibiasets
-- Acr large dattions foizamance optimPerfor system
-- edoust undo/rs
-- Robatrm and CSV fot for Excelsupporxport mport/e
-- Iespabilitition caualizaand visarting,  chformatting,l Ful
-- d renderinged grializtuwith virontend act frodern Re
-- M functionsblel-compatice Exth 200+rary wion libtiRich funclation
-- alcurec and trackingependency 
-- Smart dementation matrix implarseith spstorage went data Efficit parser
-- ust and pes Rngngine usiula eance formperformgh-ith:
-
-- Hilication wppsheet areadnspired spl-ixceng an Eildir bucture foe architensivs a compreheprovideThis design mary
-
-`
-
-## Summpl);
-``nctionI: Fuplementationim, ingme: Str(naudfer_n registns
-ffunctiodefined 
-// User-rustions
-
-```ctm Fun2 Custo18.# 
-
-##``
-` App);
-}pp: &mut(&self, ater_commandsregisy);
-    fn stregictionRry: &mut Funegist(&self, rtionsgister_funcfn retr;
-     &s(&self) ->fn name {
-    gin Plutraitt
-``russtem
-
-`Plugin Sy
-### 18.1 ility
-tensib# 18. Exnces
-
-#rernal refedate exteh
-- Valin deptit recursios
-- Limnfinite loop
-- Prevent ixecutiona endbox formulrity
-
-- Sala Secu Formu7.2
-
-### 1er,
-}
-```t,
-    Filtor   Sows,
-     DeleteRws,
- InsertRo,
-   lsormatCel   Fells,
- lockedClectUns,
-    SeellckedC   SelectLotion {
- Opera
-}
-
-enum tion>,et<Operas: HashSration_opeowed,
-    allg><Strinption Osword_hash:  pas{
-  tProtection Sheeust
-struct 
-
-```rtectioneet Pro7.1 Sh
-### 1rations
- Consideecurity
-
-## 17. Settesy palriendlnd f Color-blindicators
-- Focus i
--sizesnt  fozable Customiemes
--st thtra con Highbility
-
--siVisual Acces## 16.3  status
-
-#calculatione nouncges
-- Anction chanunce seleAnno
-- d formulaslues anll vae cencou
-- Annfor cellsRIA labels t
-
-- Aader Supporcreen Re6.2 S 1dit
-
-###: Cancel ecapede
-- Es: Edit modaries
-- F2un: Jump to bo+Arrowtrl
-- Connavigatiical +Enter: Verter/Shift
-- Entigationzontal nav Horiab: Tab/Shift+Tation
--igav Cell nw keys:roon
-
-- Ar Navigati.1 Keyboardy
-
-### 16sibilit# 16. Accesfiling
-
-#usage proe
-- Memory  performanculationlc
-- Recaa chainsrmul Complex foM rows)
--andling (1t hge datase LarTests
-
--formance ### 15.3 Pernces
-
-refereulti-sheet 
-- Monstio operaedip
-- Undo/rround-trport t/exion
-- Imporluat formula eva End-to-endn Tests
-
--tegratio In.2### 15ons
-
-ratiopeRUD  Cge: Testt
-- Storasoral  topologicction,e detest cycl Tecy graph:Dependentions
-- entamplem function iuator: TestEvalar rules
-- t grammrser: Tesormula pas
-
-- Ft Test### 15.1 Uniategy
-
-ing StrTestI
-
-## 15. n Uor indicat error iaysplells dis
-- Error cdle error and hanA can catchd IFNRROR anIFEr
-- hat erroeturns ttion r error, funcs an iargumentf any las:
-- Ihrough formupropagate tn
-
-Errors r PropagatioErro14.2 
-
-### L!
-}
-```/ #SPIL /rror,    SpillE!
-    / #CIRClarRef,    /
-    Circu // #N/A  or,     NAErr
-     #NUM!,       //NumError    ME?
-/ #NAor,      /NameErr
-    REF!   // #Error,    
-    RefE!  // #VALUlueError,      Va#DIV/0!
-    // o,       DivByZerulaError {
-rmenum Fost
-s
-
-```rurrorula E 14.1 Form##
-#ling
-Hand 14. Error 
-
-##atass stored d: Compre Compressionemand
-- on d Load sheetsazy loading:trings
-- Ld satete repe: Deduplicanterninging i
-- Strcellson-empty y store nage: Onlrse storn
-
-- Spaatiomizemory Opti
-### 13.3 Mculations
- cal Offloadorkers:- Web Wes
-datuph UI  Batcg:ins
-- Debouncridge gvas for lar: Use caninganvas rendere cells
-- Csibler only vi: Rendalization Virtuion
-
--timizatndering Op
-### 13.2 Re
-fected cellslculate af: Only recatal updatesIncremens
-- t cellenden indepn forayoion: Use rlatlel calcuarals
-- Pultion resfunct Cache zation:moided
-- Menly when nee on: Calculateatioazy evalu
-
-- Lizationptimation O13.1 Calcul## 
-
-#one Optimizatiormanc. Perf
-## 13
+```rust
+// Grammar structure (pest)
+formula = { "=" ~ expression }
+expression = { term ~ (add_op ~ term)* }
+term = { factor ~ (mul_op ~ factor)* }
+factor = { function_call | cell_ref | range_ref | number | string | "(" ~ expression ~ ")" }
+function_call = { function_name ~ "(" ~ arg_list? ~ ")" }
+cell_ref = { "$"? ~ column ~ "$"? ~ row }
+range_ref = { cell_ref ~ ":" ~ cell_ref }
 ```
-: usize,
-}x_history    ma
->>,yn Actionx<d: Vec<Bostackedo_>,
-    rction> Aec<Box<dynndo_stack: V  u
-  anager {ndoMuct U
 
-str
-}ellValue,ue: Calw_v
-    nelValue,_value: CelId,
-    oldellll_id: Con {
-    ceateCellActitruct Upd;
-}
+Key components:
+- **Lexer**: Tokenises operators, literals, and identifiers.
+- **Parser**: Applies the PEG grammar to build the AST.
+- **AST Nodes**: Represent expressions, unary/binary operations, function calls, and references.
 
-s(), Error>-> Result<rkbook) Wo: &mut workbooko(&self, undfn    r>;
- rro EResult<(),ook) -> rkb Wo&mutworkbook: self, ecute(&   fn ex {
- t Action`rust
-traiattern
+### 2.2 Dependency Graph
 
-``2.1 Action Pm
+The dependency graph tracks relationships between cells so that recalculation work is limited to the impacted portion of the sheet. When a formula is parsed, the engine records both the cells it depends on and the cells that depend on it. Graph maintenance includes adding and removing edges as formulas change, detecting cycles, and maintaining a cached topological order to drive evaluation.
 
-### 1SysteRedo  Undo/
-## 12.or>;
-```
-, Errt<()> Resul -iter: char), delimthh: &Pa patet,sheet: &Shev(port_cs ex
-fnt, Error>;esult<Sheehar) -> Rlimiter: cdeath: &Path, mport_csv(p i
-fn```rustort
-
- Import/Exp## 11.2 CSV
-#
+```rust
+struct DependencyGraph {
+    // Cell -> Cells it depends on
+    dependencies: HashMap<CellId, HashSet<CellId>>,
+    // Cell -> Cells that depend on it
+    dependents: HashMap<CellId, HashSet<CellId>>,
+    // Cached topological order
+    topo_order: Vec<CellId>,
 }
 ```
-ting, formatrmulass, fots, cell sheeite  // Wr similar
-  ter orrust_xlsxwri  // Use 
-  or> {ult<(), Errth) -> Res &Paook, path:ook: &Workbt_xlsx(workbexpor
 
-fn atting
-}s, formrmulas, cells, fose sheet    // Par
-ook(path)?;= open_workborkbook ut w
-    let mError> {kbook, sult<WorPath) -> Re: &athlsx(pn import_xust
-fles:
+Operations:
+- Add dependency edges when formulas reference other cells.
+- Remove edges when formulas are cleared or edited.
+- Detect cycles using DFS before accepting changes.
+- Recompute topological order with Kahn’s algorithm when the graph changes.
 
-```rcel fiading Exrate for ree cng calaminport
+### 2.3 Evaluator
 
-Usit/Ex Excel Impor## 11.1/Export
+The evaluator walks the AST, resolves cell and range references through the data store, and executes registered functions. Evaluation short-circuits when it encounters errors, and it honours Excel semantics for type coercion and blank cells. Function evaluation is delegated to the function registry so the engine remains extensible.
 
-#rt11. Impo
-## r
+```rust
+enum CellValue {
+    Number(f64),
+    String(String),
+    Boolean(bool),
+    Error(FormulaError),
+    Empty,
+}
+
+impl Evaluator {
+    fn evaluate(&self, ast: &AstNode, context: &EvalContext) -> CellValue;
+    fn evaluate_function(&self, name: &str, args: &[CellValue]) -> CellValue;
+    fn resolve_cell_ref(&self, cell_ref: &CellRef) -> CellValue;
+    fn resolve_range(&self, range: &RangeRef) -> Vec<CellValue>;
 }
 ```
-Dev, VaStd Max, verage, Min,, Count, A Sum  onType {
- gregatim Ag}
 
-enutring,
-ame: S nType,
-   regationgg Agation:ggreize,
+### 2.4 Recalculation Strategy
+
+The engine supports automatic, manual, and on-demand recalculation modes. Dirty flag propagation marks downstream dependents when a cell changes, incremental recalculation processes only flagged cells, and batch updates coalesce multiple edits before recomputing. Together these strategies keep large workbooks responsive while preserving consistency.
+
+## 3. Data Storage Layer
+
+### 3.1 Cell Storage
+
+Sparse matrix implementation using HashMap for memory efficiency:
+
+```rust
+struct CellStore {
+    cells: HashMap<CellId, Cell>,
+    metadata: HashMap<CellId, CellMetadata>,
+}
+
+struct Cell {
+    value: CellValue,
+    formula: Option<String>,
+    ast: Option<AstNode>,
+}
+
+struct CellMetadata {
+    format: CellFormat,
+    style: CellStyle,
+    validation: Option<ValidationRule>,
+    comment: Option<Comment>,
+}
+```
+
+### 3.2 Sheet Structure
+
+```rust
+struct Sheet {
+    id: SheetId,
+    name: String,
+    cells: CellStore,
+    row_heights: HashMap<usize, f64>,
+    column_widths: HashMap<usize, f64>,
+    hidden_rows: HashSet<usize>,
+    hidden_columns: HashSet<usize>,
+    freeze_panes: Option<FreezePane>,
+    protection: Option<SheetProtection>,
+}
+```
+
+### 3.3 Workbook Structure
+
+```rust
+struct Workbook {
+    sheets: Vec<Sheet>,
+    active_sheet: usize,
+    named_ranges: HashMap<String, NamedRange>,
+    styles: StyleRegistry,
+    undo_stack: Vec<Action>,
+    redo_stack: Vec<Action>,
+}
+```
+
+## 4. Function Library Architecture
+
+### 4.1 Function Registry
+
+```rust
+type FunctionImpl = fn(&[CellValue]) -> Result<CellValue, FormulaError>;
+
+struct FunctionRegistry {
+    functions: HashMap<String, FunctionMetadata>,
+}
+
+struct FunctionMetadata {
+    name: String,
+    category: FunctionCategory,
+    min_args: usize,
+    max_args: Option<usize>,
+    implementation: FunctionImpl,
+}
+```
+
+### 4.2 Function Categories
+
+Functions organized by category:
+- Math: SUM, AVERAGE, MIN, MAX, ROUND, ABS, SQRT, POWER, etc.
+- Statistical: MEDIAN, MODE, STDEV, VAR, PERCENTILE, QUARTILE, etc.
+- Text: LEFT, RIGHT, MID, LEN, UPPER, LOWER, CONCATENATE, etc.
+- Date/Time: DATE, TODAY, NOW, YEAR, MONTH, DAY, DATEDIF, etc.
+- Lookup: VLOOKUP, HLOOKUP, INDEX, MATCH, XLOOKUP, etc.
+- Logical: IF, AND, OR, NOT, IFERROR, SUMIF, COUNTIF, etc.
+- Financial: PV, FV, NPV, PMT, IRR, RATE, etc.
+- Database: DSUM, DAVERAGE, DCOUNT, DMAX, DMIN, DGET, etc.
+
+### 4.3 Function Implementation Pattern
+
+```rust
+fn sum(args: &[CellValue]) -> Result<CellValue, FormulaError> {
+    let mut total = 0.0;
+    for arg in args {
+        match arg {
+            CellValue::Number(n) => total += n,
+            CellValue::Error(e) => return Ok(CellValue::Error(e.clone())),
+            _ => {} // Ignore non-numeric values
+        }
+    }
+    Ok(CellValue::Number(total))
+}
+```
+
+## 5. Frontend Architecture
+
+### 5.1 Component Structure
+
+```
+App
+├── Toolbar
+│   ├── FileMenu
+│   ├── FormatToolbar
+│   └── FunctionBar
+├── FormulaBar
+├── Grid (Virtualized)
+│   ├── ColumnHeaders
+│   ├── RowHeaders
+│   └── CellRenderer
+├── SheetTabs
+└── StatusBar
+```
+
+### 5.2 State Management
+
+Using Zustand for global state:
+
+```typescript
+interface SpreadsheetState {
+  workbook: Workbook;
+  activeSheet: number;
+  selectedCells: CellSelection;
+  clipboard: ClipboardData;
+  undoStack: Action[];
+  redoStack: Action[];
+
+  // Actions
+  updateCell: (cellId: CellId, value: string) => void;
+  setActiveSheet: (index: number) => void;
+  selectCells: (selection: CellSelection) => void;
+  undo: () => void;
+  redo: () => void;
+}
+```
+
+### 5.3 Grid Virtualization
+
+Using @tanstack/react-virtual for efficient rendering:
+
+```typescript
+const Grid = () => {
+  const rowVirtualizer = useVirtualizer({
+    count: 1000000,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 25,
+    overscan: 5,
+  });
+
+  const columnVirtualizer = useVirtualizer({
+    horizontal: true,
+    count: 16384,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 100,
+    overscan: 3,
+  });
+
+  // Render only visible cells
+};
+```
+
+### 5.4 Tauri IPC Commands
+
+```rust
+#[tauri::command]
+fn evaluate_formula(formula: String, sheet_id: String) -> Result<CellValue, String>;
+
+#[tauri::command]
+fn update_cell(sheet_id: String, cell_id: String, value: String) -> Result<(), String>;
+
+#[tauri::command]
+fn get_cell_value(sheet_id: String, cell_id: String) -> Result<CellValue, String>;
+
+#[tauri::command]
+fn import_excel(path: String) -> Result<Workbook, String>;
+
+#[tauri::command]
+fn export_excel(workbook: Workbook, path: String) -> Result<(), String>;
+```
+
+## 6. Formatting System
+
+### 6.1 Cell Format Structure
+
+```rust
+struct CellFormat {
+    number_format: NumberFormat,
+    date_format: Option<String>,
+    text_format: TextFormat,
+    alignment: Alignment,
+    borders: Borders,
+    background: Option<Color>,
+}
+
+enum NumberFormat {
+    General,
+    Number { decimals: u8, thousands_sep: bool },
+    Currency { symbol: String, decimals: u8 },
+    Percentage { decimals: u8 },
+    Scientific { decimals: u8 },
+    Custom(String),
+}
+```
+
+### 6.2 Conditional Formatting
+
+```rust
+struct ConditionalFormat {
+    rule: FormatRule,
+    format: CellFormat,
+    priority: u32,
+    stop_if_true: bool,
+}
+
+enum FormatRule {
+    CellValue { operator: ComparisonOp, value: CellValue },
+    Formula(String),
+    ColorScale { min: Color, mid: Option<Color>, max: Color },
+    DataBar { color: Color, show_value: bool },
+    IconSet { icons: IconSetType },
+}
+```
+
+## 7. Charts and Visualization
+
+### 7.1 Chart Architecture
+
+```typescript
+interface Chart {
+  id: string;
+  type: ChartType;
+  dataRange: Range;
+  options: ChartOptions;
+  position: { x: number; y: number };
+  size: { width: number; height: number };
+}
+
+enum ChartType {
+  Column, Bar, Line, Pie, Scatter, Area, Donut
+}
+
+interface ChartOptions {
+  title?: string;
+  xAxisLabel?: string;
+  yAxisLabel?: string;
+  legend?: LegendOptions;
+  colors?: string[];
+  stacked?: boolean;
+}
+```
+
+### 7.2 Chart Rendering
+
+Using Chart.js or D3.js:
+- Data binding: Link chart to cell ranges
+- Auto-update: Recalculate chart when source data changes
+- Customization: Colors, labels, legends, axes
+- Export: Save charts as images
+
+### 7.3 Sparklines
+
+```rust
+struct Sparkline {
+    data_range: RangeRef,
+    sparkline_type: SparklineType,
+    options: SparklineOptions,
+}
+
+enum SparklineType {
+    Line,
+    Column,
+    WinLoss,
+}
+```
+
+## 8. Data Validation
+
+### 8.1 Validation Rules
+
+```rust
+enum ValidationRule {
+    Number { min: Option<f64>, max: Option<f64> },
+    TextLength { min: Option<usize>, max: Option<usize> },
+    Date { min: Option<Date>, max: Option<Date> },
+    List { values: Vec<String> },
+    Custom { formula: String },
+}
+
+struct ValidationConfig {
+    rule: ValidationRule,
+    error_message: Option<String>,
+    input_message: Option<String>,
+    show_dropdown: bool,
+}
+```
+
+## 9. Sorting and Filtering
+
+### 9.1 Sort Implementation
+
+```rust
+struct SortConfig {
+    columns: Vec<SortColumn>,
+}
+
+struct SortColumn {
+    column_index: usize,
+    ascending: bool,
+    custom_order: Option<Vec<String>>,
+}
+
+fn sort_range(range: &Range, config: &SortConfig) -> Vec<Row>;
+```
+
+### 9.2 Filter Implementation
+
+```rust
+struct FilterConfig {
+    column_filters: HashMap<usize, ColumnFilter>,
+}
+
+enum ColumnFilter {
+    Text(TextFilter),
+    Number(NumberFilter),
+    Date(DateFilter),
+    Custom(String), // Formula
+}
+
+struct AutoFilter {
+    range: Range,
+    config: FilterConfig,
+    hidden_rows: HashSet<usize>,
+}
+```
+
+## 10. Pivot Tables
+
+### 10.1 Pivot Table Structure
+
+```rust
+struct PivotTable {
+    source_range: Range,
+    row_fields: Vec<PivotField>,
+    column_fields: Vec<PivotField>,
+    value_fields: Vec<ValueField>,
+    filter_fields: Vec<FilterField>,
+}
+
+struct ValueField {
+    source_column: usize,
+    aggregation: AggregationType,
+    name: String,
+}
+
+enum AggregationType {
+    Sum, Count, Average, Min, Max, StdDev, Var
+}
+```
+
+## 11. Import/Export
+
+### 11.1 Excel Import/Export
+
+Using calamine crate for reading Excel files:
+
+```rust
+fn import_xlsx(path: &Path) -> Result<Workbook, Error> {
+    let mut workbook = open_workbook(path)?;
+    // Parse sheets, cells, formulas, formatting
+}
+
+fn export_xlsx(workbook: &Workbook, path: &Path) -> Result<(), Error> {
+    // Use rust_xlsxwriter or similar
+    // Write sheets, cells, formulas, formatting
+}
+```
+
+### 11.2 CSV Import/Export
+
+```rust
+fn import_csv(path: &Path, delimiter: char) -> Result<Sheet, Error>;
+fn export_csv(sheet: &Sheet, path: &Path, delimiter: char) -> Result<(), Error>;
+```
+
+## 12. Undo/Redo System
+
+### 12.1 Action Pattern
+
+```rust
+trait Action {
+    fn execute(&self, workbook: &mut Workbook) -> Result<(), Error>;
+    fn undo(&self, workbook: &mut Workbook) -> Result<(), Error>;
+}
+
+struct UpdateCellAction {
+    cell_id: CellId,
+    old_value: CellValue,
+    new_value: CellValue,
+}
+
+struct UndoManager {
+    undo_stack: Vec<Box<dyn Action>>,
+    redo_stack: Vec<Box<dyn Action>>,
+    max_history: usize,
+}
+```
+
+## 13. Performance Optimization
+
+### 13.1 Calculation Optimization
+
+- Lazy evaluation: Calculate only when needed
+- Memoization: Cache function results
+- Parallel calculation: Use rayon for independent cells
+- Incremental updates: Only recalculate affected cells
+
+### 13.2 Rendering Optimization
+
+- Virtualization: Render only visible cells
+- Canvas rendering: Use canvas for large grids
+- Debouncing: Batch UI updates
+- Web Workers: Offload calculations
+
+### 13.3 Memory Optimization
+
+- Sparse storage: Only store non-empty cells
+- String interning: Deduplicate repeated strings
+- Lazy loading: Load sheets on demand
+- Compression: Compress stored data
+
+## 14. Error Handling
+
+### 14.1 Formula Errors
+
+```rust
+enum FormulaError {
+    DivByZero,      // #DIV/0!
+    ValueError,     // #VALUE!
+    RefError,       // #REF!
+    NameError,      // #NAME?
+    NumError,       // #NUM!
+    NAError,        // #N/A
+    CircularRef,    // #CIRC!
+    SpillError,     // #SPILL!
+}
+```
+
+### 14.2 Error Propagation
+
+Errors propagate through formulas:
+- If any argument is an error, function returns that error
+- IFERROR and IFNA can catch and handle errors
+- Error cells display error indicator in UI
+
+## 15. Testing Strategy
+
+### 15.1 Unit Tests
+
+- Formula parser: Test grammar rules
+- Evaluator: Test function implementations
+- Dependency graph: Test cycle detection, topological sort
+- Storage: Test CRUD operations
+
+### 15.2 Integration Tests
+
+- End-to-end formula evaluation
+- Import/export round-trip
+- Undo/redo operations
+- Multi-sheet references
+
+### 15.3 Performance Tests
+
+- Large dataset handling (1M rows)
+- Complex formula chains
+- Recalculation performance
+- Memory usage profiling
+
+## 16. Accessibility
+
+### 16.1 Keyboard Navigation
+
+- Arrow keys: Cell navigation
+- Tab/Shift+Tab: Horizontal navigation
+- Enter/Shift+Enter: Vertical navigation
+- Ctrl+Arrow: Jump to boundaries
+- F2: Edit mode
+- Escape: Cancel edit
+
+### 16.2 Screen Reader Support
+
+- ARIA labels for cells
+- Announce cell values and formulas
+- Announce selection changes
+- Announce calculation status
+
+### 16.3 Visual Accessibility
+
+- High contrast themes
+- Customizable font sizes
+- Focus indicators
+- Color-blind friendly palettes
+
+## 17. Security Considerations
+
+### 17.1 Sheet Protection
+
+```rust
+struct SheetProtection {
+    password_hash: Option<String>,
+    allowed_operations: HashSet<Operation>,
+}
+
+enum Operation {
+    SelectLockedCells,
+    SelectUnlockedCells,
+    FormatCells,
+    InsertRows,
+    DeleteRows,
+    Sort,
+    Filter,
+}
+```
+
+### 17.2 Formula Security
+
+- Sandbox formula execution
+- Prevent infinite loops
+- Limit recursion depth
+- Validate external references
+
+## 18. Extensibility
+
+### 18.1 Plugin System
+
+```rust
+trait Plugin {
+    fn name(&self) -> &str;
+    fn register_functions(&self, registry: &mut FunctionRegistry);
+    fn register_commands(&self, app: &mut App);
+}
+```
+
+### 18.2 Custom Functions
+
+```rust
+// User-defined functions
+fn register_udf(name: String, implementation: FunctionImpl);
+```
+
+## Summary
     acolumn: us source_   Field {
 Valuet 
 

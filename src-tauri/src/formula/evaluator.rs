@@ -2,10 +2,11 @@ use super::error::FormulaError;
 use super::functions::FunctionRegistry;
 use super::parser::{CellReference, Operator, Token, TokenType};
 use super::throttle::CalculationThrottle;
-use crate::data::NamedRangeScope;
+use crate::data::{NamedRange, NamedRangeScope};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use super::value::CellValue;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ExprNode {
@@ -34,16 +35,6 @@ pub enum ExprNode {
     Error(FormulaError),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum CellValue {
-    Number(f64),
-    String(String),
-    Boolean(bool),
-    Error(FormulaError),
-    Empty,
-    Array(Vec<CellValue>),  // Added for array support
-}
-
 pub struct Evaluator {
     tokens: Vec<Token>,
     position: usize,
@@ -57,11 +48,16 @@ pub struct Evaluator {
     throttle: CalculationThrottle,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum CalculationStatus {
+    #[allow(dead_code)]
     Clean,          // Value is up to date
+    #[allow(dead_code)]
     Dirty,          // Needs recalculation
+    #[allow(dead_code)]
     InProgress,     // Currently being calculated (to detect circular refs)
+    #[allow(dead_code)]
     Error(String),  // Error occurred during evaluation
 }
 
@@ -89,6 +85,7 @@ impl Evaluator {
     }
 
     /// Mark a cell as clean (up to date)
+    #[allow(dead_code)]
     pub fn mark_cell_clean(&mut self, cell_key: &str) {
         let mut dirty_cells = self.dirty_cells.lock().unwrap();
         dirty_cells.insert(cell_key.to_string(), false);
@@ -110,6 +107,7 @@ impl Evaluator {
     }
 
     /// Store a value in the memoization cache
+    #[allow(dead_code)]
     pub fn cache_value(&mut self, key: String, value: CellValue) {
         let mut cache = self.memoization_cache.lock().unwrap();
         cache.insert(key, value);
@@ -128,6 +126,7 @@ impl Evaluator {
     }
 
     /// Mark a cell as being calculated (to detect circular references)
+    #[allow(dead_code)]
     pub fn mark_cell_in_progress(&mut self, cell_key: &str) {
         let mut calc_status = self.calculation_status.lock().unwrap();
         calc_status.insert(cell_key.to_string(), CalculationStatus::InProgress);
@@ -146,6 +145,7 @@ impl Evaluator {
     }
 
     /// Initialize calculation status for a cell
+    #[allow(dead_code)]
     pub fn init_cell_status(&mut self, cell_key: &str) {
         let mut calc_status = self.calculation_status.lock().unwrap();
         calc_status.insert(cell_key.to_string(), CalculationStatus::Dirty);
@@ -508,7 +508,7 @@ impl Evaluator {
         &mut self,
         node: &ExprNode,
         cell_values: &HashMap<String, CellValue>,
-        named_ranges: Option<&HashMap<String, crate::data::NamedRange>>,
+        named_ranges: Option<&HashMap<String, NamedRange>>,
         current_sheet_id: Option<&str>,
     ) -> Result<CellValue, FormulaError> {
         // Since &mut self is needed, simplify the caching approach
@@ -520,7 +520,7 @@ impl Evaluator {
         &mut self,
         node: &ExprNode,
         cell_values: &HashMap<String, CellValue>,
-        named_ranges: Option<&HashMap<String, crate::data::NamedRange>>,
+        named_ranges: Option<&HashMap<String, NamedRange>>,
         current_sheet_id: Option<&str>,
     ) -> Result<CellValue, FormulaError> {
         // For caching, we need to handle simple expressions differently
@@ -536,16 +536,16 @@ impl Evaluator {
                     .unwrap_or(CellValue::Empty)
                     .into()
             }
-            ExprNode::SheetCellRef(sheet_name, cell_ref) => {
+            ExprNode::SheetCellRef(_sheet_name, cell_ref) => {
                 // For cross-sheet references, we need to access the specific sheet
                 // For now, we'll return an empty value since we don't have access to other sheets here
                 // In a real implementation, you would have a reference to the workbook data
                 // and would access the specified sheet's cell
-                let key = cell_ref.to_string();
+                let _key = cell_ref.to_string();
                 
                 // If the requested sheet is not the current sheet, return an error
-                // In a real implementation, you would access the data from the specified sheet
-                if let Some(current_sheet_id) = current_sheet_id {
+                // In a real implementation, this would require access to the full workbook structure
+                if let Some(_current_sheet_id) = current_sheet_id {
                     // Look up the sheet by name
                     // This is a simplified implementation - a full one would access the actual sheet data
                     // For now, we'll just return empty if it's a different sheet
@@ -559,7 +559,7 @@ impl Evaluator {
                 // Ranges should be handled by functions
                 Err(FormulaError::ValueError)
             }
-            ExprNode::SheetRange(sheet_name, start_ref, end_ref) => {
+            ExprNode::SheetRange(_sheet_name, _start_ref, _end_ref) => {
                 // Handle sheet range like Sheet1!A1:B10
                 // For now, return empty - in a full implementation this would return an array
                 Ok(CellValue::Empty)
@@ -570,10 +570,10 @@ impl Evaluator {
                     if let Some(named_range) = named_ranges_map.get(name) {
                         // Check if the range is in the current sheet scope or is workbook-scoped
                         match &named_range.scope {
-                            crate::data::NamedRangeScope::Workbook => {
+                            NamedRangeScope::Workbook => {
                                 // Workbook-scoped named range, use it directly
                             }
-                            crate::data::NamedRangeScope::Sheet(sheet_id) => {
+                            NamedRangeScope::Sheet(sheet_id) => {
                                 if let Some(current_sheet) = current_sheet_id {
                                     if sheet_id != current_sheet {
                                         return Err(FormulaError::NameError); // Named range not accessible from this sheet
@@ -700,7 +700,7 @@ impl Evaluator {
                 
                 // Reuse this evaluator to call the function
                 let result = {
-                    let mut evaluator = Evaluator {
+                    let evaluator = Evaluator {
                         tokens: Vec::new(),
                         position: 0,
                         functions: self.functions.clone(),
@@ -783,12 +783,13 @@ impl Evaluator {
     }
 
     /// Evaluate with lazy evaluation and dirty flag support
+    #[allow(dead_code)]
     pub fn evaluate_lazy(
         &mut self,
         node: &ExprNode,
         cell_values: &HashMap<String, CellValue>,
         cell_key: Option<&str>,  // Key for the cell being evaluated (for dirty flag tracking)
-        named_ranges: Option<&HashMap<String, crate::data::NamedRange>>,
+        named_ranges: Option<&HashMap<String, NamedRange>>,
         current_sheet_id: Option<&str>,
     ) -> Result<CellValue, FormulaError> {
         // If cell_key is provided, check if cell is already calculated and clean
@@ -806,7 +807,7 @@ impl Evaluator {
                     Some(CalculationStatus::InProgress) => {
                         return Err(FormulaError::CircularRef); // Circular reference detected
                     }
-                    Some(CalculationStatus::Error(err)) => {
+                    Some(CalculationStatus::Error(_err)) => {
                         return Err(FormulaError::ValueError); // Return a generic error for now
                     }
                     Some(CalculationStatus::Dirty) | None => {
@@ -832,12 +833,12 @@ impl Evaluator {
                     .unwrap_or(CellValue::Empty)
                     .into()
             }
-            ExprNode::SheetCellRef(sheet_name, cell_ref) => {
+            ExprNode::SheetCellRef(_sheet_name, cell_ref) => {
                 // For cross-sheet references, we need to access the specific sheet
                 // For now, we'll return an empty value since we don't have access to other sheets here
                 // In a real implementation, you would have a reference to the workbook data
                 // and would access the specified sheet's cell
-                let key = cell_ref.to_string();
+                let _key = cell_ref.to_string();
                 
                 // If the requested sheet is not the current sheet, return an error
                 // In a real implementation, this would require access to the full workbook structure
@@ -847,7 +848,7 @@ impl Evaluator {
                 // Ranges should be handled by functions
                 Err(FormulaError::ValueError)
             }
-            ExprNode::SheetRange(sheet_name, start_ref, end_ref) => {
+            ExprNode::SheetRange(_sheet_name, _start_ref, _end_ref) => {
                 // Handle sheet range like Sheet1!A1:B10
                 // For now, return empty - in a full implementation this would return an array
                 Ok(CellValue::Empty)
@@ -1116,6 +1117,11 @@ impl Evaluator {
     fn add(&self, left: &CellValue, right: &CellValue) -> Result<CellValue, FormulaError> {
         match (left, right) {
             (CellValue::Number(l), CellValue::Number(r)) => Ok(CellValue::Number(l + r)),
+            (CellValue::Error(e), _) => Err(e.clone()),
+            (_, CellValue::Error(e)) => Err(e.clone()),
+            (CellValue::Empty, CellValue::Empty) => Ok(CellValue::Number(0.0)),
+            (CellValue::Empty, CellValue::Number(n)) => Ok(CellValue::Number(*n)),
+            (CellValue::Number(n), CellValue::Empty) => Ok(CellValue::Number(*n)),
             // Array operations: scalar + array, array + scalar, array + array
             (CellValue::Number(scalar), CellValue::Array(arr)) => {
                 let mut result = Vec::new();
@@ -1462,21 +1468,6 @@ impl Evaluator {
             (CellValue::Boolean(b), CellValue::Number(n)) => Ok(CellValue::String(format!("{}{}", b, n))),
             (CellValue::Boolean(b1), CellValue::Boolean(b2)) => Ok(CellValue::String(format!("{}{}", b1, b2))),
             (CellValue::Boolean(b), CellValue::Empty) => Ok(CellValue::String(b.to_string())),
-            (CellValue::Empty, CellValue::String(s)) => Ok(CellValue::String(s.clone())),
-            (CellValue::Empty, CellValue::Number(n)) => Ok(CellValue::String(n.to_string())),
-            (CellValue::Empty, CellValue::Boolean(b)) => Ok(CellValue::String(b.to_string())),
-            (CellValue::Empty, CellValue::Empty) => Ok(CellValue::String(String::new())),
-            // Array concatenation
-            (CellValue::Array(arr), CellValue::String(s)) => {
-                let mut result = Vec::new();
-                for val in arr {
-                    match self.concat(val, &CellValue::String(s.clone())) {
-                        Ok(concatenated) => result.push(concatenated),
-                        Err(e) => return Err(e),
-                    }
-                }
-                Ok(CellValue::Array(result))
-            }
             (CellValue::Array(arr), CellValue::Number(n)) => {
                 let mut result = Vec::new();
                 for val in arr {

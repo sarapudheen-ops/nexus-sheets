@@ -517,7 +517,7 @@ impl VersionManager {
         Ok(VersionManager { versions_dir })
     }
 
-    pub fn save_version(&self, workbook: &DataWorkbook, dependency_graph: &DependencyGraph, description: &str) -> Result<u32, String> {
+    pub fn save_version(&self, workbook: &DataWorkbook, dependency_graph: &DependencyGraph, _description: &str) -> Result<u32, String> {
         // Get the next version number
         let version_number = self.get_next_version_number()?;
         
@@ -531,6 +531,7 @@ impl VersionManager {
         Ok(version_number)
     }
 
+    #[allow(dead_code)]
     pub fn get_version(&self, version_number: u32) -> Result<(DataWorkbook, DependencyGraph), String> {
         let filename = format!("{}/version_{}.kss", self.versions_dir, version_number);
         NativeFormatHandler::load_native_format(&filename)
@@ -570,6 +571,7 @@ impl VersionManager {
         Ok(versions)
     }
 
+    #[allow(dead_code)]
     fn get_next_version_number(&self) -> Result<u32, String> {
         let mut max_version = 0;
         

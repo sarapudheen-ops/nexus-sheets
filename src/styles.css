@@ -87,17 +87,82 @@ body {
 }
 
 .cell {
-  border: 1px solid #3a3a3a;
-  padding: 8px;
+  border: 1px solid #333;
+  padding: 4px;
   background: #1e1e1e;
   color: #e0e0e0;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.2;
   outline: none;
   transition: background 0.1s;
 }
 
 .cell:hover {
   background: #252525;
+}
+
+.cell.selected {
+  border: 2px solid #4a9eff;
+  z-index: 2;
+}
+
+.header {
+  position: sticky;
+  background: #252525;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+.row-header {
+  left: 0;
+  justify-content: flex-end;
+  padding-right: 8px;
+}
+
+.column-header {
+  top: 0;
+}
+
+.corner-header {
+  left: 0;
+  top: 0;
+  z-index: 2;
+  background: #1a1a1a;
+}
+
+.grid-rows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.grid-scroll {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+}
+
+.grid-content {
+  position: relative;
+  width: fit-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #999;
+  font-size: 14px;
 }
 
 .cell:focus {
@@ -182,8 +247,8 @@ body {
   align-items: center;
   background: #252525;
   border-bottom: 1px solid #3a3a3a;
-  padding: 8px;
-  gap: 12px;
+  padding: 6px; /* was 8px */
+  gap: 8px; /* was 12px */
   flex-wrap: wrap;
 }
 
@@ -191,7 +256,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  padding: 0 6px; /* was 8px */
   border-right: 1px solid #3a3a3a;
 }
 
@@ -226,8 +291,8 @@ body {
 }
 
 .toolbar-btn {
-  width: 32px;
-  height: 32px;
+  width: 26px; /* was 32px */
+  height: 26px; /* was 32px */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -235,7 +300,7 @@ body {
   border: 1px solid #3a3a3a;
   border-radius: 4px;
   color: #e0e0e0;
-  font-size: 14px;
+  font-size: 12px; /* was 14px */
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -270,12 +335,12 @@ body {
 }
 
 .apply-btn {
-  padding: 6px 16px;
+  padding: 4px 10px; /* was 6px 16px */
   background: #4a9eff;
   border: none;
   border-radius: 4px;
   color: #fff;
-  font-size: 13px;
+  font-size: 12px; /* was 13px */
   font-weight: 500;
   cursor: pointer;
   transition: background 0.2s;
@@ -492,17 +557,31 @@ body {
 
 /* Toolbar Styles */
 .toolbar {
-  padding: 10px;
+  padding: 6px; /* was 10px */
   background-color: #2a2a2a;
   border-bottom: 1px solid #444;
   display: flex;
-  gap: 10px;
+  gap: 6px; /* was 10px */
   align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 20;
 }
 
 .toolbar button {
-  padding: 6px 12px;
-  font-size: 13px;
+  padding: 4px 8px; /* was 6px 12px */
+  font-size: 12px; /* was 13px */
+}
+
+/* Icon-only compact buttons */
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 4px;
 }
 
 /* Find and Replace Dialog Styles */
@@ -691,7 +770,7 @@ body {
 }
 
 .cell.selected-range {
-  background-color: #cce6ff !important;
+  background-color: rgba(74, 158, 255, 0.18) !important; /* toned down */
   z-index: 1;
   position: relative;
 }
@@ -874,23 +953,191 @@ body {
   border-top: 1px solid #333;
 }
 
-/* Skip link styles */
+/* CSS Variables for consistent theming */
+:root {
+  --color-primary: #0073e6;
+  --color-primary-hover: #005bb3;
+  --color-primary-light: #4da6ff;
+  
+  --color-bg-primary: #0d1117;
+  --color-bg-secondary: #1a1d20;
+  --color-bg-tertiary: #212529;
+  
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #dee2e6;
+  --color-text-muted: #6c757d;
+  
+  --color-border: #343a40;
+  --color-border-light: #495057;
+  
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-error: #ef4444;
+  --color-info: #3b82f6;
+  
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  
+  --border-radius: 0.25rem;
+  --border-radius-lg: 0.5rem;
+  
+  --font-family-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+  --font-family-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+  
+  --transition-fast: 0.15s ease-in-out;
+  --transition-normal: 0.2s ease-in-out;
+  --transition-slow: 0.3s ease-in-out;
+}
+
+/* Animations */
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Skip link styles - Enhanced for accessibility */
 .skip-link {
   position: absolute;
   top: -40px;
-  left: 0;
-  background: #000;
+  left: 6px;
+  background: var(--color-primary);
   color: white;
-  padding: 8px;
-  z-index: 100;
+  padding: 8px 16px;
+  z-index: 1000;
+  border-radius: var(--border-radius);
+  text-decoration: none;
+  font-weight: 600;
+  transition: var(--transition-fast);
 }
 
 .skip-link:focus {
-  top: 0;
+  top: 6px;
+  outline: 2px solid white;
+  outline-offset: 2px;
 }
 
-/* Focus indicators */
+/* Enhanced focus indicators - WCAG AA compliant */
 *:focus {
-  outline: 2px solid #005fcc;
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+}
+
+.focus-visible:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+  :root {
+    --color-border: #ffffff;
+    --color-text-secondary: #ffffff;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* MenuBar (Excel-like compact top menu) */
+.menubar {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  background: #1f1f1f;
+  border-bottom: 1px solid #333;
+  padding: 0 8px;
+  gap: 8px;
+}
+
+.menubar-left {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.menubar-group {
+  position: relative;
+}
+
+.menubar-item {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #ddd;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.menubar-item:hover,
+.menubar-item.active {
+  background: #2a2a2a;
+  color: #fff;
+}
+
+.menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 200px;
+  background: #252525;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+  padding: 6px;
+  z-index: 100;
+}
+
+.menuitem {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: transparent;
+  border: none;
+  color: #e0e0e0;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.menuitem:hover:not(:disabled) {
+  background: #2f2f2f;
+}
+
+.menuitem:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.menuitem .shortcut {
+  opacity: 0.7;
+  margin-left: 16px;
+}
+
+.divider {
+  height: 1px;
+  background: #3a3a3a;
+  margin: 6px 4px;
 }

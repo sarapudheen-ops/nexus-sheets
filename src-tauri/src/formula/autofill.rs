@@ -1,7 +1,7 @@
-use crate::formula::{CellValue, Evaluator};
+use crate::data::{Cell, Sheet};
+use crate::formula::Evaluator;
 use crate::formula::parser::CellReference;
 use crate::formula::dependency::col_to_letter;
-use crate::data::{Sheet, Cell};
 use std::collections::HashMap;
 use regex::Regex;
 
@@ -702,7 +702,7 @@ impl AutoFiller {
                 
                 let result = evaluator
                     .evaluate_with_named_ranges(&ast, &cell_values, Some(named_ranges), Some(&sheet.id))
-                    .unwrap_or(crate::formula::CellValue::Error(crate::formula::error::FormulaError::ValueError));
+                    .unwrap_or(crate::formula::value::CellValue::Error(crate::formula::error::FormulaError::ValueError));
                 
                 let display_value = self.cell_value_to_string(&result);
                 
@@ -799,7 +799,7 @@ impl AutoFiller {
     }
 
     /// Build cell values map for evaluation
-    fn build_cell_values_map(&self, sheet: &Sheet) -> HashMap<String, CellValue> {
+    fn build_cell_values_map(&self, sheet: &Sheet) -> HashMap<String, crate::formula::value::CellValue> {
         let mut cell_values = HashMap::new();
 
         for ((row, col), cell) in &sheet.cells {
@@ -807,15 +807,15 @@ impl AutoFiller {
 
             // Try to parse as number first
             if let Ok(num) = cell.display_value.parse::<f64>() {
-                cell_values.insert(key, CellValue::Number(num));
+                cell_values.insert(key, crate::formula::value::CellValue::Number(num));
             } else if cell.display_value.to_uppercase() == "TRUE" {
-                cell_values.insert(key, CellValue::Boolean(true));
+                cell_values.insert(key, crate::formula::value::CellValue::Boolean(true));
             } else if cell.display_value.to_uppercase() == "FALSE" {
-                cell_values.insert(key, CellValue::Boolean(false));
+                cell_values.insert(key, crate::formula::value::CellValue::Boolean(false));
             } else if !cell.display_value.is_empty() {
-                cell_values.insert(key, CellValue::String(cell.display_value.clone()));
+                cell_values.insert(key, crate::formula::value::CellValue::String(cell.display_value.clone()));
             } else {
-                cell_values.insert(key, CellValue::Empty);
+                cell_values.insert(key, crate::formula::value::CellValue::Empty);
             }
         }
 
@@ -823,14 +823,14 @@ impl AutoFiller {
     }
 
     /// Convert FormulaCellValue to display string
-    fn cell_value_to_string(&self, value: &CellValue) -> String {
+    fn cell_value_to_string(&self, value: &crate::formula::value::CellValue) -> String {
         match value {
-            CellValue::Number(n) => n.to_string(),
-            CellValue::String(s) => s.clone(),
-            CellValue::Boolean(b) => b.to_string(),
-            CellValue::Empty => String::new(),
-            CellValue::Error(e) => format!("{:?}", e),
-            CellValue::Array(arr) => {
+            crate::formula::value::CellValue::Number(n) => n.to_string(),
+            crate::formula::value::CellValue::String(s) => s.clone(),
+            crate::formula::value::CellValue::Boolean(b) => b.to_string(),
+            crate::formula::value::CellValue::Empty => String::new(),
+            crate::formula::value::CellValue::Error(e) => format!("{:?}", e),
+            crate::formula::value::CellValue::Array(arr) => {
                 if arr.is_empty() {
                     "{}".to_string()
                 } else if arr.len() == 1 {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { theme } from '../theme';
 
 interface StatusBarProps {
   calculationStatus: "ready" | "calculating" | "error";
@@ -63,12 +64,13 @@ export default function StatusBar({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "4px 12px",
-        backgroundColor: "#1e1e1e",
-        borderTop: "1px solid #333",
-        fontSize: "12px",
-        color: "#ccc",
-        height: "24px",
+        padding: `${theme.spacing[1]} ${theme.spacing[3]}`,
+        backgroundColor: theme.colors.neutral[800],
+        borderTop: `1px solid ${theme.colors.neutral[700]}`,
+        fontSize: theme.typography.fontSize.xs,
+        color: theme.colors.neutral[300],
+        minHeight: "1.5rem",
+        fontFamily: theme.typography.fontFamily.sans.join(', ')
       }}
     >
       {/* Left section - Calculation status */}
@@ -77,25 +79,41 @@ export default function StatusBar({
           style={{
             color:
               calculationStatus === "error"
-                ? "#f48771"
+                ? theme.colors.error.main
                 : calculationStatus === "calculating"
-                ? "#4ec9b0"
-                : "#ccc",
+                ? theme.colors.info.main
+                : theme.colors.neutral[300],
+            display: 'flex',
+            alignItems: 'center',
+            gap: theme.spacing[1]
           }}
         >
+          {calculationStatus === 'calculating' && (
+            <div
+              style={{
+                width: '0.75rem',
+                height: '0.75rem',
+                border: '1px solid transparent',
+                borderTop: `1px solid ${theme.colors.info.main}`,
+                borderRadius: '50%',
+                animation: 'spin 1s linear infinite'
+              }}
+              aria-hidden="true"
+            />
+          )}
           {getCalculationStatusText()}
         </span>
 
         {/* Cell position */}
         {currentCellPosition && (
-          <span style={{ color: "#888" }}>
+          <span style={{ color: theme.colors.neutral[400] }}>
             Cell: {formatCellPosition()}
           </span>
         )}
 
         {/* Selected cell count */}
         {selectedCellCount > 1 && (
-          <span style={{ color: "#888" }}>
+          <span style={{ color: theme.colors.neutral[400] }}>
             {selectedCellCount} cells selected
           </span>
         )}
@@ -124,9 +142,25 @@ export default function StatusBar({
       <div style={{ display: "flex", gap: "16px", alignItems: "center" }}>
         <span
           style={{
-            color: saveStatus === "unsaved" ? "#f48771" : "#888",
+            color: saveStatus === "unsaved" ? theme.colors.warning.main : theme.colors.neutral[400],
+            display: 'flex',
+            alignItems: 'center',
+            gap: theme.spacing[1]
           }}
         >
+          {saveStatus === 'saving' && (
+            <div
+              style={{
+                width: '0.75rem',
+                height: '0.75rem',
+                border: '1px solid transparent',
+                borderTop: `1px solid ${theme.colors.primary[500]}`,
+                borderRadius: '50%',
+                animation: 'spin 1s linear infinite'
+              }}
+              aria-hidden="true"
+            />
+          )}
           {getSaveStatusText()}
         </span>
 
@@ -136,19 +170,27 @@ export default function StatusBar({
             onClick={() => setShowZoomMenu(!showZoomMenu)}
             style={{
               background: "transparent",
-              border: "1px solid #444",
-              borderRadius: "4px",
-              color: "#ccc",
-              padding: "2px 8px",
+              border: `1px solid ${theme.colors.neutral[600]}`,
+              borderRadius: theme.borderRadius.base,
+              color: theme.colors.neutral[300],
+              padding: `${theme.spacing[1]} ${theme.spacing[2]}`,
               cursor: "pointer",
-              fontSize: "12px",
+              fontSize: theme.typography.fontSize.xs,
+              transition: 'all 0.2s ease-in-out',
+              minWidth: '3rem',
+              textAlign: 'center' as const
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = "#2a2a2a";
+              e.currentTarget.style.backgroundColor = theme.colors.neutral[700];
+              e.currentTarget.style.borderColor = theme.colors.neutral[500];
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = "transparent";
+              e.currentTarget.style.borderColor = theme.colors.neutral[600];
             }}
+            aria-label={`Zoom level ${zoomLevel}%`}
+            aria-expanded={showZoomMenu}
+            aria-haspopup="menu"
           >
             {zoomLevel}%
           </button>
@@ -159,12 +201,16 @@ export default function StatusBar({
                 position: "absolute",
                 bottom: "100%",
                 right: 0,
-                backgroundColor: "#2a2a2a",
-                border: "1px solid #444",
-                borderRadius: "4px",
-                marginBottom: "4px",
-                boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
+                backgroundColor: theme.colors.neutral[800],
+                border: `1px solid ${theme.colors.neutral[600]}`,
+                borderRadius: theme.borderRadius.md,
+                marginBottom: theme.spacing[1],
+                boxShadow: theme.shadows.lg,
+                zIndex: theme.zIndex.dropdown,
+                minWidth: '5rem'
               }}
+              role="menu"
+              aria-label="Zoom options"
             >
               {zoomLevels.map((zoom) => (
                 <div
@@ -174,21 +220,33 @@ export default function StatusBar({
                     setShowZoomMenu(false);
                   }}
                   style={{
-                    padding: "6px 16px",
+                    padding: `${theme.spacing[2]} ${theme.spacing[4]}`,
                     cursor: "pointer",
                     backgroundColor:
-                      zoom === zoomLevel ? "#3a3a3a" : "transparent",
+                      zoom === zoomLevel ? theme.colors.neutral[700] : "transparent",
                     borderBottom:
                       zoom !== zoomLevels[zoomLevels.length - 1]
-                        ? "1px solid #333"
+                        ? `1px solid ${theme.colors.neutral[700]}`
                         : "none",
+                    color: theme.colors.neutral[200],
+                    fontSize: theme.typography.fontSize.xs,
+                    transition: 'background-color 0.15s ease-in-out'
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = "#3a3a3a";
+                    e.currentTarget.style.backgroundColor = theme.colors.neutral[700];
                   }}
                   onMouseLeave={(e) => {
                     if (zoom !== zoomLevel) {
                       e.currentTarget.style.backgroundColor = "transparent";
+                    }
+                  }}
+                  role="menuitem"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onZoomChange(zoom);
+                      setShowZoomMenu(false);
                     }
                   }}
                 >

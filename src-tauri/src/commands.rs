@@ -1,4 +1,4 @@
-use crate::data::{Cell, CellFormat, DataStore, Hyperlink, Sheet};
+use crate::data::{Cell, CellFormat, DataStore, Hyperlink, Sheet, MergedRange};
 use crate::formula::{Evaluator, Parser};
 use crate::import_export::{self, NativeFormatHandler, VersionManager, VersionInfo};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,41 @@ pub struct CellData {
     pub is_formula: bool,
     pub format: Option<CellFormat>,
     pub hyperlink: Option<Hyperlink>,
+}
+
+#[allow(dead_code)]
+#[tauri::command]
+pub fn get_cell_locked_status(sheet_id: String, row: usize, col: usize) -> Result<bool, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    let locked = sheet
+        .cells
+        .get(&(row, col))
+        .and_then(|c| c.metadata.style.clone())
+        .map(|s| s.locked)
+        .unwrap_or(false);
+    Ok(locked)
+}
+
+#[tauri::command]
+pub fn toggle_cell_lock(sheet_id: String, row: usize, col: usize) -> Result<bool, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    let cell = sheet.cells.entry((row, col)).or_insert_with(|| Cell::new_value(String::new()));
+    let mut style = cell.metadata.style.clone().unwrap_or_default();
+    style.locked = !style.locked;
+    cell.metadata.style = Some(style.clone());
+    Ok(style.locked)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -153,28 +188,72 @@ pub fn evaluate_formula() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn format_cell() -> Result<(), String> {
+pub fn format_cell(sheet_id: String, row: usize, col: usize, format: CellFormat) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    let cell = sheet.cells.entry((row, col)).or_insert_with(|| Cell::new_value(String::new()));
+    cell.metadata.format = Some(format);
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_cell_format() -> Result<Option<CellFormat>, String> {
-    Ok(None)
+pub fn get_cell_format(sheet_id: String, row: usize, col: usize) -> Result<Option<CellFormat>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    let fmt = sheet.cells.get(&(row, col)).and_then(|c| c.metadata.format.clone());
+    Ok(fmt)
 }
 
 #[tauri::command]
-pub fn merge_cells() -> Result<(), String> {
+pub fn merge_cells(sheet_id: String, start_row: usize, start_col: usize, end_row: usize, end_col: usize) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    let range = MergedRange { start_row, start_col, end_row, end_col };
+    if !sheet.merged_ranges.contains(&range) {
+        sheet.merged_ranges.push(range);
+    }
     Ok(())
 }
 
 #[tauri::command]
-pub fn unmerge_cells() -> Result<(), String> {
+pub fn unmerge_cells(sheet_id: String, start_row: usize, start_col: usize, end_row: usize, end_col: usize) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    let target = MergedRange { start_row, start_col, end_row, end_col };
+    sheet.merged_ranges.retain(|r| r != &target);
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_merged_ranges() -> Result<Vec<()>, String> {
-    Ok(Vec::new())
+pub fn get_merged_ranges(sheet_id: String) -> Result<Vec<MergedRange>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+
+    Ok(sheet.merged_ranges.clone())
 }
 
 #[tauri::command]
@@ -288,52 +367,288 @@ pub fn replace_all() -> Result<usize, String> {
 }
 
 #[tauri::command]
-pub fn insert_rows() -> Result<(), String> {
+pub fn insert_rows(sheet_id: String, row: usize, count: usize) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    // Shift cells down
+    let mut cells_to_move = Vec::new();
+    for ((r, c), cell) in sheet.cells.iter() {
+        if *r >= row {
+            cells_to_move.push(((*r, *c), cell.clone()));
+        }
+    }
+    
+    // Remove old cells and insert at new positions
+    for ((r, c), cell) in cells_to_move {
+        sheet.cells.remove(&(r, c));
+        sheet.cells.insert((r + count, c), cell);
+    }
+    
+    // Shift row heights
+    let mut heights_to_move = Vec::new();
+    for (r, h) in sheet.row_heights.iter() {
+        if *r >= row {
+            heights_to_move.push((*r, *h));
+        }
+    }
+    for (r, h) in heights_to_move {
+        sheet.row_heights.remove(&r);
+        sheet.row_heights.insert(r + count, h);
+    }
+    
+    // Update row count
+    sheet.row_count += count;
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn insert_columns() -> Result<(), String> {
+pub fn insert_columns(sheet_id: String, col: usize, count: usize) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    // Shift cells right
+    let mut cells_to_move = Vec::new();
+    for ((r, c), cell) in sheet.cells.iter() {
+        if *c >= col {
+            cells_to_move.push(((*r, *c), cell.clone()));
+        }
+    }
+    
+    // Remove old cells and insert at new positions
+    for ((r, c), cell) in cells_to_move {
+        sheet.cells.remove(&(r, c));
+        sheet.cells.insert((r, c + count), cell);
+    }
+    
+    // Shift column widths
+    let mut widths_to_move = Vec::new();
+    for (c, w) in sheet.column_widths.iter() {
+        if *c >= col {
+            widths_to_move.push((*c, *w));
+        }
+    }
+    for (c, w) in widths_to_move {
+        sheet.column_widths.remove(&c);
+        sheet.column_widths.insert(c + count, w);
+    }
+    
+    // Update column count
+    sheet.col_count += count;
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn delete_rows() -> Result<(), String> {
+pub fn delete_rows(sheet_id: String, row: usize, count: usize) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    // Remove cells in the range
+    let mut cells_to_remove = Vec::new();
+    for ((r, c), _) in sheet.cells.iter() {
+        if *r >= row && *r < row + count {
+            cells_to_remove.push((*r, *c));
+        }
+    }
+    for (r, c) in cells_to_remove {
+        sheet.cells.remove(&(r, c));
+    }
+    
+    // Shift cells up
+    let mut cells_to_move = Vec::new();
+    for ((r, c), cell) in sheet.cells.iter() {
+        if *r >= row + count {
+            cells_to_move.push(((*r, *c), cell.clone()));
+        }
+    }
+    
+    for ((r, c), cell) in cells_to_move {
+        sheet.cells.remove(&(r, c));
+        sheet.cells.insert((r - count, c), cell);
+    }
+    
+    // Remove row heights in the range
+    for r in row..row + count {
+        sheet.row_heights.remove(&r);
+    }
+    
+    // Shift row heights
+    let mut heights_to_move = Vec::new();
+    for (r, h) in sheet.row_heights.iter() {
+        if *r >= row + count {
+            heights_to_move.push((*r, *h));
+        }
+    }
+    for (r, h) in heights_to_move {
+        sheet.row_heights.remove(&r);
+        sheet.row_heights.insert(r - count, h);
+    }
+    
+    // Update row count
+    sheet.row_count = sheet.row_count.saturating_sub(count);
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn delete_columns() -> Result<(), String> {
+pub fn delete_columns(sheet_id: String, col: usize, count: usize) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    // Remove cells in the range
+    let mut cells_to_remove = Vec::new();
+    for ((r, c), _) in sheet.cells.iter() {
+        if *c >= col && *c < col + count {
+            cells_to_remove.push((*r, *c));
+        }
+    }
+    for (r, c) in cells_to_remove {
+        sheet.cells.remove(&(r, c));
+    }
+    
+    // Shift cells left
+    let mut cells_to_move = Vec::new();
+    for ((r, c), cell) in sheet.cells.iter() {
+        if *c >= col + count {
+            cells_to_move.push(((*r, *c), cell.clone()));
+        }
+    }
+    
+    for ((r, c), cell) in cells_to_move {
+        sheet.cells.remove(&(r, c));
+        sheet.cells.insert((r, c - count), cell);
+    }
+    
+    // Remove column widths in the range
+    for c in col..col + count {
+        sheet.column_widths.remove(&c);
+    }
+    
+    // Shift column widths
+    let mut widths_to_move = Vec::new();
+    for (c, w) in sheet.column_widths.iter() {
+        if *c >= col + count {
+            widths_to_move.push((*c, *w));
+        }
+    }
+    for (c, w) in widths_to_move {
+        sheet.column_widths.remove(&c);
+        sheet.column_widths.insert(c - count, w);
+    }
+    
+    // Update column count
+    sheet.col_count = sheet.col_count.saturating_sub(count);
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn hide_rows() -> Result<(), String> {
+pub fn hide_rows(sheet_id: String, rows: Vec<usize>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    for row in rows {
+        sheet.hidden_rows.insert(row);
+    }
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn unhide_rows() -> Result<(), String> {
+pub fn unhide_rows(sheet_id: String, rows: Vec<usize>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    for row in rows {
+        sheet.hidden_rows.remove(&row);
+    }
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn hide_columns() -> Result<(), String> {
+pub fn hide_columns(sheet_id: String, cols: Vec<usize>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    for col in cols {
+        sheet.hidden_columns.insert(col);
+    }
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn unhide_columns() -> Result<(), String> {
+pub fn unhide_columns(sheet_id: String, cols: Vec<usize>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    for col in cols {
+        sheet.hidden_columns.remove(&col);
+    }
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn set_row_height() -> Result<(), String> {
+pub fn set_row_height(sheet_id: String, row: usize, height: f64) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    sheet.row_heights.insert(row, height);
+    
     Ok(())
 }
 
 #[tauri::command]
-pub fn set_column_width() -> Result<(), String> {
+pub fn set_column_width(sheet_id: String, col: usize, width: f64) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    sheet.column_widths.insert(col, width);
+    
     Ok(())
 }
 
@@ -348,17 +663,79 @@ pub fn auto_fit_columns() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn copy_range() -> Result<(), String> {
-    Ok(())
+pub fn copy_range(sheet_id: String, start_row: usize, start_col: usize, end_row: usize, end_col: usize) -> Result<Vec<Vec<String>>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    let mut result = Vec::new();
+    
+    for row in start_row..=end_row {
+        let mut row_data = Vec::new();
+        for col in start_col..=end_col {
+            let cell = sheet.cells.get(&(row, col));
+            let value = cell.map(|c| c.display_value.clone()).unwrap_or_default();
+            row_data.push(value);
+        }
+        result.push(row_data);
+    }
+    
+    Ok(result)
 }
 
 #[tauri::command]
-pub fn cut_range() -> Result<(), String> {
-    Ok(())
+pub fn cut_range(sheet_id: String, start_row: usize, start_col: usize, end_row: usize, end_col: usize) -> Result<Vec<Vec<String>>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    let mut result = Vec::new();
+    
+    for row in start_row..=end_row {
+        let mut row_data = Vec::new();
+        for col in start_col..=end_col {
+            let cell = sheet.cells.get(&(row, col));
+            let value = cell.map(|c| c.display_value.clone()).unwrap_or_default();
+            row_data.push(value);
+            sheet.cells.remove(&(row, col));
+        }
+        result.push(row_data);
+    }
+    
+    Ok(result)
 }
 
 #[tauri::command]
-pub fn paste_range() -> Result<(), String> {
+pub fn paste_range(sheet_id: String, start_row: usize, start_col: usize, data: Vec<Vec<String>>) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter_mut()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    for (row_idx, row_data) in data.iter().enumerate() {
+        for (col_idx, value) in row_data.iter().enumerate() {
+            let row = start_row + row_idx;
+            let col = start_col + col_idx;
+            
+            if let Some(cell) = sheet.cells.get_mut(&(row, col)) {
+                cell.display_value = value.clone();
+                cell.raw_value = value.clone();
+                cell.is_formula = value.starts_with('=');
+            } else {
+                let cell = Cell::new_value(value.clone());
+                sheet.cells.insert((row, col), cell);
+            }
+        }
+    }
+    
     Ok(())
 }
 
@@ -369,11 +746,27 @@ pub fn get_clipboard_data() -> Result<Option<()>, String> {
 
 #[tauri::command]
 pub fn undo() -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    if !workbook.undo_stack.is_empty() {
+        let action = workbook.undo_stack.pop().unwrap();
+        workbook.redo_stack.push(action);
+    }
+    
     Ok(())
 }
 
 #[tauri::command]
 pub fn redo() -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    if !workbook.redo_stack.is_empty() {
+        let action = workbook.redo_stack.pop().unwrap();
+        workbook.undo_stack.push(action);
+    }
+    
     Ok(())
 }
 
@@ -1151,6 +1544,38 @@ pub fn get_functions_by_prefix(prefix: String) -> Result<Vec<String>, String> {
     Ok(registry.get_functions_by_prefix(&prefix))
 }
 
+/// Get cell value (simple version for scripting API)
+#[tauri::command]
+pub fn get_cell_value(sheet_id: String, row: usize, col: usize) -> Result<String, String> {
+    let data_store = DATA_STORE.lock().unwrap();
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .sheets
+        .iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    if let Some(cell) = sheet.get_cell(row, col) {
+        Ok(cell.display_value.clone())
+    } else {
+        Ok(String::new())
+    }
+}
+
+/// Set cell value (simple version for scripting API)
+#[tauri::command]
+pub fn set_cell_value(sheet_id: String, row: usize, col: usize, value: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let cell = Cell::new_value(value);
+    sheet.set_cell(row, col, cell);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_cell_value_with_metadata(sheet_id: String, row: usize, col: usize) -> Result<CellValueWithMetadata, String> {
     let data_store = DATA_STORE.lock().unwrap();
@@ -1232,7 +1657,7 @@ pub fn get_cache_stats() -> Result<(usize, String), String> {
 
 #[tauri::command]
 pub fn cache_formula_result(sheet_id: String, cell_ref: String, formula_args: Vec<String>, result: String) -> Result<(), String> {
-    use crate::formula::evaluator::CellValue;
+    use crate::formula::CellValue;
     
     let cache_key = crate::data::FormulaCacheKey {
         sheet_id,
@@ -1259,12 +1684,12 @@ pub fn get_cached_formula_result(sheet_id: String, cell_ref: String, formula_arg
     if let Some(result) = DATA_STORE.lock().unwrap().formula_cache.get(&cache_key) {
         // Convert CellValue back to string
         let result_str = match result {
-            crate::formula::evaluator::CellValue::String(s) => s,
-            crate::formula::evaluator::CellValue::Number(n) => n.to_string(),
-            crate::formula::evaluator::CellValue::Boolean(b) => b.to_string(),
-            crate::formula::evaluator::CellValue::Empty => String::new(),
-            crate::formula::evaluator::CellValue::Error(_) => "#ERROR!".to_string(),
-            crate::formula::evaluator::CellValue::Array(_) => "[ARRAY]".to_string(),
+            crate::formula::CellValue::String(s) => s,
+            crate::formula::CellValue::Number(n) => n.to_string(),
+            crate::formula::CellValue::Boolean(b) => b.to_string(),
+            crate::formula::CellValue::Empty => String::new(),
+            crate::formula::CellValue::Error(_) => "#ERROR!".to_string(),
+            crate::formula::CellValue::Array(_) => "[ARRAY]".to_string(),
         };
         Ok(Some(result_str))
     } else {
@@ -2007,4 +2432,135 @@ fn parse_cell_address(addr: &str) -> Result<(usize, usize), String> {
     }
     
     Ok((col, row - 1))
+}
+
+// PERFORMANCE OPTIMIZATION: Batch loading commands for Excel-scale performance
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ConditionalFormatResult {
+    pub row: Option<usize>,
+    pub col: Option<usize>,
+    pub format: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ValidationConfig {
+    pub row: Option<usize>,
+    pub col: Option<usize>,
+    pub rule: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Comment {
+    pub row: Option<usize>,
+    pub col: Option<usize>,
+    pub text: String,
+}
+
+#[tauri::command]
+pub fn get_conditional_formats_range(
+    sheet_id: String,
+    start_row: usize,
+    end_row: usize,
+    start_col: usize,
+    end_col: usize,
+) -> Result<Vec<ConditionalFormatResult>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    let mut formats = Vec::new();
+    
+    // Batch collect conditional formats for the range
+    for row in start_row..=end_row.min(crate::data::EXCEL_MAX_ROWS - 1) {
+        for col in start_col..=end_col.min(crate::data::EXCEL_MAX_COLS - 1) {
+            if let Some(cell) = sheet.cells.get(&(row, col)) {
+                // Check if cell has formatting that indicates conditional formatting
+                if let Some(format) = &cell.metadata.format {
+                    if format.background.is_some() || format.text_format.is_some() {
+                        formats.push(ConditionalFormatResult {
+                            row: Some(row),
+                            col: Some(col),
+                            format: format!("has_format:{}", format.background.as_ref().unwrap_or(&"transparent".to_string())),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    
+    Ok(formats)
+}
+
+#[tauri::command]
+pub fn get_validations_range(
+    sheet_id: String,
+    start_row: usize,
+    end_row: usize,
+    start_col: usize,
+    end_col: usize,
+) -> Result<Vec<ValidationConfig>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    let mut validations = Vec::new();
+    
+    // Batch collect validation rules for the range
+    for row in start_row..=end_row.min(crate::data::EXCEL_MAX_ROWS - 1) {
+        for col in start_col..=end_col.min(crate::data::EXCEL_MAX_COLS - 1) {
+            if let Some(cell) = sheet.cells.get(&(row, col)) {
+                if let Some(validation) = &cell.metadata.validation {
+                    validations.push(ValidationConfig {
+                        row: Some(row),
+                        col: Some(col),
+                        rule: format!("{:?}", validation.rule), // Convert ValidationRule to string
+                    });
+                }
+            }
+        }
+    }
+    
+    Ok(validations)
+}
+
+#[tauri::command]
+pub fn get_comments_range(
+    sheet_id: String,
+    start_row: usize,
+    end_row: usize,
+    start_col: usize,
+    end_col: usize,
+) -> Result<Vec<Comment>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    
+    let sheet = workbook.sheets.iter()
+        .find(|s| s.id == sheet_id)
+        .ok_or("Sheet not found")?;
+    
+    let mut comments = Vec::new();
+    
+    // Batch collect comments for the range
+    for row in start_row..=end_row.min(crate::data::EXCEL_MAX_ROWS - 1) {
+        for col in start_col..=end_col.min(crate::data::EXCEL_MAX_COLS - 1) {
+            if let Some(cell) = sheet.cells.get(&(row, col)) {
+                if let Some(comment) = &cell.metadata.comment {
+                    comments.push(Comment {
+                        row: Some(row),
+                        col: Some(col),
+                        text: comment.content.clone(),
+                    });
+                }
+            }
+        }
+    }
+    
+    Ok(comments)
 }

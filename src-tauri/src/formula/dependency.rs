@@ -10,15 +10,18 @@ pub struct CellId {
 }
 
 impl CellId {
+    #[allow(dead_code)]
     pub fn new(sheet: String, row: usize, col: usize) -> Self {
         CellId { sheet, row, col }
     }
 
+    #[allow(dead_code)]
     pub fn from_a1(sheet: String, a1: &str) -> Result<Self, FormulaError> {
         let (col, row) = parse_cell_ref(a1)?;
         Ok(CellId { sheet, row, col })
     }
 
+    #[allow(dead_code)]
     pub fn to_a1(&self) -> String {
         format!("{}{}", col_to_letter(self.col), self.row)
     }
@@ -63,6 +66,7 @@ impl DependencyGraph {
     }
 
     /// Remove all dependencies for a cell
+    #[allow(dead_code)]
     pub fn remove_cell(&mut self, cell: &CellId) {
         // Remove from dependencies
         if let Some(deps) = self.dependencies.remove(cell) {
@@ -99,11 +103,13 @@ impl DependencyGraph {
     }
 
     /// Get all cells that the given cell depends on
+    #[allow(dead_code)]
     pub fn get_dependencies(&self, cell: &CellId) -> HashSet<CellId> {
         self.dependencies.get(cell).cloned().unwrap_or_default()
     }
 
     /// Detect if adding a dependency would create a cycle
+    #[allow(dead_code)]
     pub fn would_create_cycle(&self, from: &CellId, to: &CellId) -> bool {
         if from == to {
             return true;
@@ -131,6 +137,7 @@ impl DependencyGraph {
 
     /// Perform topological sort using Kahn's algorithm
     /// Returns cells in order they should be calculated
+    #[allow(dead_code)]
     pub fn topological_sort(&mut self) -> Result<Vec<CellId>, FormulaError> {
         if !self.dirty && !self.topo_order.is_empty() {
             return Ok(self.topo_order.clone());
@@ -186,6 +193,7 @@ impl DependencyGraph {
     }
 
     /// Get all cells affected by a change to the given cell
+    #[allow(dead_code)]
     pub fn get_affected_cells(&self, cell: &CellId) -> HashSet<CellId> {
         let mut affected = HashSet::new();
         let mut queue = VecDeque::new();
@@ -320,6 +328,7 @@ mod tests {
 
     #[test]
     fn test_topological_sort() {
+        // Test simple dependency chain
         let mut graph = DependencyGraph::new();
         let a1 = CellId::new("Sheet1".to_string(), 1, 0);
         let b1 = CellId::new("Sheet1".to_string(), 1, 1);
@@ -338,5 +347,19 @@ mod tests {
 
         assert!(a1_pos < b1_pos);
         assert!(b1_pos < c1_pos);
+
+        // Test circular reference
+        let mut graph = DependencyGraph::new();
+        let a1 = CellId::new("Sheet1".to_string(), 1, 0);
+        let b1 = CellId::new("Sheet1".to_string(), 1, 1);
+        let c1 = CellId::new("Sheet1".to_string(), 1, 2);
+
+        // Create a cycle: A1 -> B1 -> C1 -> A1
+        graph.add_dependency(b1.clone(), a1.clone());
+        graph.add_dependency(c1.clone(), b1.clone());
+        graph.add_dependency(a1.clone(), c1.clone());
+
+        // Should detect the cycle
+        assert!(graph.topological_sort().is_err());
     }
 }

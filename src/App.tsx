@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/tauri";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { SheetMetadata, Chart as ChartType, PageSetup } from "./types";
+import { coordsToExcelRef } from "./utils/coordinates";
 import Grid from "./components/Grid";
 import Tabs from "./components/Tabs";
 import FormulaBar from "./components/FormulaBar";
@@ -12,6 +13,7 @@ import FindReplace from "./components/FindReplace";
 import ChartDialog from "./components/ChartDialog";
 import SheetProtection from "./components/SheetProtection";
 import PrintPreview from "./components/PrintPreview";
+import MenuBar from "./components/MenuBar";
 
 function App() {
   const [sheets, setSheets] = useState<SheetMetadata[]>([]);
@@ -102,9 +104,17 @@ function App() {
   const loadSheets = async () => {
     try {
       const allSheets = await invoke<SheetMetadata[]>("get_all_sheets");
-      setSheets(allSheets);
-      if (allSheets.length > 0 && !activeSheetId) {
-        setActiveSheetId(allSheets[0].id);
+      if (!allSheets || allSheets.length === 0) {
+        // Create a default sheet on first run to ensure grid renders
+        const newSheetId = await invoke<string>("create_sheet", { name: "Sheet 1" });
+        const refreshed = await invoke<SheetMetadata[]>("get_all_sheets");
+        setSheets(refreshed);
+        setActiveSheetId(newSheetId);
+      } else {
+        setSheets(allSheets);
+        if (!activeSheetId) {
+          setActiveSheetId(allSheets[0].id);
+        }
       }
     } catch (error) {
       console.error("Failed to load sheets:", error);
@@ -115,10 +125,18 @@ function App() {
 
   const loadCharts = async () => {
     try {
-      const sheetCharts = await invoke<ChartType[]>("get_charts", {
-        sheetId: activeSheetId,
-      });
-      setCharts(sheetCharts);
+      // Some backends may not accept sheetId; try with and then without.
+      let sheetCharts: ChartType[] = [] as ChartType[];
+      try {
+        sheetCharts = await invoke<ChartType[]>("get_charts", { sheetId: activeSheetId });
+      } catch {
+        try {
+          sheetCharts = await invoke<ChartType[]>("get_charts");
+        } catch {
+          sheetCharts = [] as ChartType[];
+        }
+      }
+      setCharts(sheetCharts || []);
     } catch (error) {
       console.error("Failed to load charts:", error);
     }
@@ -227,6 +245,12 @@ function App() {
     formula?: string,
     isFormula?: boolean
   ) => {
+    // Validate coordinates before setting
+    if (row < 0 || col < 0) {
+      console.error('Invalid cell selection coordinates:', { row, col });
+      return;
+    }
+
     setSelectedCell({
       row,
       col,
@@ -255,24 +279,31 @@ function App() {
     }
   };
 
-  const getColumnLabel = (col: number) => {
-    return String.fromCharCode(65 + col);
-  };
+  // Remove this function - now using coordsToExcelRef from utils
 
   const getCellRef = () => {
     if (!selectedCell) return "";
-    return `${getColumnLabel(selectedCell.col)}${selectedCell.row}`;
+    try {
+      return coordsToExcelRef(selectedCell.row, selectedCell.col);
+    } catch (error) {
+      console.error('Error converting coordinates to Excel reference:', error);
+      return "A1";
+    }
   };
 
   const handleNavigateToCell = (sheetId: string, row: number, col: number) => {
+    // Validate coordinates
+    if (row < 0 || col < 0) {
+      console.error('Invalid cell coordinates:', { row, col });
+      return;
+    }
+
     // Switch to the sheet if needed
     if (sheetId !== activeSheetId) {
       setActiveSheetId(sheetId);
     }
     
     // Select the cell (Grid component will handle scrolling)
-    // We'll need to trigger a cell selection event
-    // For now, just set the selected cell
     setSelectedCell({
       row,
       col,
@@ -470,6 +501,20 @@ function App() {
 
   return (
     <div className="app">
+      <MenuBar
+        onNewSheet={createSheet}
+        onOpen={handleImportFile}
+        onSave={handleSaveWorkbook}
+        onExport={handleExportFile}
+        onPrint={handlePrint}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onFind={() => setFindReplaceMode("find")}
+        onReplace={() => setFindReplaceMode("replace")}
+        onNameManager={() => setIsNameManagerOpen(true)}
+        onChartDialog={() => setIsChartDialogOpen(true)}
+        onSheetProtection={() => setIsSheetProtectionOpen(true)}
+      />
       <FormulaBar
         cellRef={getCellRef()}
         value={selectedCell?.value || ""}
@@ -486,39 +531,17 @@ function App() {
         onFormatApplied={handleFormatApplied}
       />
       <div className="toolbar">
-        <button className="btn-primary" onClick={handleUndo} title="Undo (Ctrl+Z)">
-          ↶ Undo
-        </button>
-        <button className="btn-primary" onClick={handleRedo} title="Redo (Ctrl+Y)">
-          ↷ Redo
-        </button>
-        <button className="btn-primary" onClick={() => setIsNameManagerOpen(true)}>
-          Name Manager
-        </button>
-        <button className="btn-primary" onClick={() => setFindReplaceMode("find")}>
-          Find (Ctrl+F)
-        </button>
-        <button className="btn-primary" onClick={() => setFindReplaceMode("replace")}>
-          Replace (Ctrl+H)
-        </button>
-        <button className="btn-primary" onClick={() => setIsChartDialogOpen(true)}>
-          📊 Create Chart
-        </button>
-        <button className="btn-primary" onClick={() => setIsSheetProtectionOpen(true)}>
-          🔒 Sheet Protection
-        </button>
-        <button className="btn-primary" onClick={handleSaveWorkbook}>
-          💾 Save Workbook
-        </button>
-        <button className="btn-primary" onClick={handleImportFile}>
-          📥 Import File
-        </button>
-        <button className="btn-primary" onClick={handleExportFile}>
-          📤 Export File
-        </button>
-        <button className="btn-primary" onClick={handlePrint}>
-          🖨️ Print
-        </button>
+        <button className="btn-primary icon-btn" onClick={handleUndo} title="Undo (Ctrl+Z)">↶</button>
+        <button className="btn-primary icon-btn" onClick={handleRedo} title="Redo (Ctrl+Y)">↷</button>
+        <button className="btn-primary icon-btn" onClick={() => setIsNameManagerOpen(true)} title="Name Manager">Nm</button>
+        <button className="btn-primary icon-btn" onClick={() => setFindReplaceMode("find")} title="Find (Ctrl+F)">F</button>
+        <button className="btn-primary icon-btn" onClick={() => setFindReplaceMode("replace")} title="Replace (Ctrl+H)">R</button>
+        <button className="btn-primary icon-btn" onClick={() => setIsChartDialogOpen(true)} title="Create Chart">📊</button>
+        <button className="btn-primary icon-btn" onClick={() => setIsSheetProtectionOpen(true)} title="Sheet Protection">🔒</button>
+        <button className="btn-primary icon-btn" onClick={handleSaveWorkbook} title="Save Workbook">💾</button>
+        <button className="btn-primary icon-btn" onClick={handleImportFile} title="Import File">📥</button>
+        <button className="btn-primary icon-btn" onClick={handleExportFile} title="Export File">📤</button>
+        <button className="btn-primary icon-btn" onClick={handlePrint} title="Print / Export PDF">🖨️</button>
       </div>
       <Tabs
         sheets={sheets}

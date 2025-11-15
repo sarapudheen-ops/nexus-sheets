@@ -1,6 +1,7 @@
 use super::dependency::parse_cell_ref;
 use super::error::FormulaError;
-use super::evaluator::{CellValue, Evaluator, ExprNode};
+use super::value::CellValue;
+use super::evaluator::{Evaluator, ExprNode};
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -31,6 +32,7 @@ pub struct FunctionMetadata {
     pub category: FunctionCategory,
     pub min_args: usize,
     pub max_args: Option<usize>, // None means unlimited
+    #[allow(dead_code)]
     pub implementation: FunctionImpl,
 }
 
@@ -78,6 +80,7 @@ impl FunctionRegistry {
         self.functions.insert(name.to_uppercase(), metadata);
     }
 
+    #[allow(dead_code)]
     pub fn call(
         &self,
         name: &str,
@@ -110,6 +113,7 @@ impl FunctionRegistry {
         self.functions.get(&name.to_uppercase())
     }
 
+    #[allow(dead_code)]
     pub fn list_functions_by_category(&self, category: FunctionCategory) -> Vec<&str> {
         self.functions
             .values()
@@ -4255,7 +4259,7 @@ impl FunctionRegistry {
         let pv = if rate == 0.0 {
             -pmt * nper - fv
         } else {
-            let pvif = (1.0 + rate).powf(nper);
+            let pvif = (1.0f64 + rate).powf(nper as f64);
             let pv_annuity = pmt * (1.0 - 1.0 / pvif) / rate * (1.0 + rate * payment_type);
             let pv_lump = fv / pvif;
             -pv_annuity - pv_lump
@@ -4314,7 +4318,7 @@ impl FunctionRegistry {
         let fv = if rate == 0.0 {
             -pv - pmt * nper
         } else {
-            let fvif = (1.0 + rate).powf(nper);
+            let fvif = (1.0f64 + rate).powf(nper as f64);
             let fv_annuity = pmt * ((fvif - 1.0) / rate) * (1.0 + rate * payment_type);
             let fv_lump = pv * fvif;
             -fv_annuity - fv_lump
@@ -4364,7 +4368,7 @@ impl FunctionRegistry {
         // Calculate NPV
         let mut npv = 0.0;
         for (i, &cash_flow) in cash_flows.iter().enumerate() {
-            npv += cash_flow / (1.0 + rate).powf((i + 1) as f64);
+            npv += cash_flow / (1.0f64 + rate).powf((i + 1) as f64);
         }
 
         Ok(CellValue::Number(npv))
@@ -4420,7 +4424,7 @@ impl FunctionRegistry {
         let pmt = if rate == 0.0 {
             -(pv + fv) / nper
         } else {
-            let pvif = (1.0 + rate).powf(nper);
+            let pvif = (1.0f64 + rate).powf(nper as f64);
             let payment = (rate * (pv * pvif + fv)) / ((pvif - 1.0) * (1.0 + rate * payment_type));
             -payment
         };
@@ -4691,7 +4695,7 @@ impl FunctionRegistry {
             let f = if rate == 0.0 {
                 pv + pmt * nper + fv
             } else {
-                let pvif = (1.0 + rate).powf(nper);
+                let pvif = (1.0f64 + rate).powf(nper as f64);
                 pv * pvif + pmt * (1.0 + rate * payment_type) * (pvif - 1.0) / rate + fv
             };
 
@@ -4703,7 +4707,7 @@ impl FunctionRegistry {
             let df = if rate == 0.0 {
                 -nper * pmt
             } else {
-                let pvif = (1.0 + rate).powf(nper);
+                let pvif = (1.0f64 + rate).powf(nper as f64);
                 let term1 = nper * pv * pvif / (1.0 + rate);
                 let term2 = pmt
                     * (1.0 + rate * payment_type)
@@ -4850,16 +4854,16 @@ impl FunctionRegistry {
 
             for (i, &cf) in cash_flows.iter().enumerate() {
                 let period = i as f64;
-                let discount = (1.0 + rate).powf(period);
+                let discount = (1.0f64 + rate).powf(period as f64);
                 npv += cf / discount;
                 dnpv -= period * cf / ((1.0 + rate) * discount);
             }
 
-            if npv.abs() < tolerance {
+            if (npv as f64).abs() < tolerance {
                 return Ok(CellValue::Number(rate));
             }
 
-            if dnpv.abs() < 1e-10 {
+            if (dnpv as f64).abs() < 1e-10 {
                 return Err(FormulaError::NumError);
             }
 
@@ -4935,16 +4939,16 @@ impl FunctionRegistry {
 
             for (i, &cf) in cash_flows.iter().enumerate() {
                 let years = (dates[i] - base_date) / 365.0;
-                let discount = (1.0 + rate).powf(years);
+                let discount = (1.0f64 + rate).powf(years as f64);
                 xnpv += cf / discount;
                 dxnpv -= years * cf / ((1.0 + rate) * discount);
             }
 
-            if xnpv.abs() < tolerance {
+            if (xnpv as f64).abs() < tolerance {
                 return Ok(CellValue::Number(rate));
             }
 
-            if dxnpv.abs() < 1e-10 {
+            if (dxnpv as f64).abs() < 1e-10 {
                 return Err(FormulaError::NumError);
             }
 
@@ -5032,7 +5036,7 @@ impl FunctionRegistry {
 
         // Calculate depreciation rate
         let rate = 1.0 - (salvage / cost).powf(1.0 / life);
-        let rate = (rate * 1000.0).round() / 1000.0; // Round to 3 decimal places
+        let rate = (rate * 1000.0f64).round() / 1000.0; // Round to 3 decimal places
 
         // Calculate depreciation for the period
         let mut total_depreciation = 0.0;
@@ -6021,6 +6025,7 @@ impl FunctionRegistry {
     }
     
     /// Get all functions with their metadata
+    #[allow(dead_code)]
     pub fn get_all_functions_with_metadata(&self) -> Vec<(&String, &FunctionMetadata)> {
         self.functions.iter().collect()
     }

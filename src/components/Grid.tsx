@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { invoke } from "@tauri-apps/api/tauri";
+import { invoke } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Sparkline from "./Sparkline";
 import { CellData, CellFormat, ConditionalFormatResult, ValidationConfig, Comment, FreezePane, Hyperlink, Sparkline as SparklineType } from "../types";
 import HyperlinkDialog from "./HyperlinkDialog";
+import { colIndexToLetter, isValidCoordinate, EXCEL_CONSTANTS } from "../utils/coordinates";
 
 // Define the props interface for the Grid component
 interface GridProps {
@@ -11,13 +12,13 @@ interface GridProps {
   onCellSelect?: (row: number, col: number, value: string, formula?: string, isFormula?: boolean) => void;
 }
 
-// Define grid constants
-const TOTAL_ROWS = 1000; // Total number of rows
-const TOTAL_COLS = 50;   // Total number of columns
-const ROW_HEIGHT = 25;   // Height of each row in pixels
-const COLUMN_WIDTH = 100; // Width of each column in pixels
-const HEADER_HEIGHT = 30; // Height of column header in pixels
-const ROW_HEADER_WIDTH = 50; // Width of row header in pixels
+// Define grid constants (Excel-compatible scale)
+const TOTAL_ROWS = EXCEL_CONSTANTS.MAX_ROWS; // Full Excel compatibility: 1,048,576 rows
+const TOTAL_COLS = EXCEL_CONSTANTS.MAX_COLS; // Full Excel compatibility: 16,384 columns
+const ROW_HEIGHT = 22;   // Height of each row in pixels (was 25)
+const COLUMN_WIDTH = 88; // Width of each column in pixels (was 100)
+const HEADER_HEIGHT = 24; // Height of column header in pixels (was 30)
+const ROW_HEADER_WIDTH = 40; // Width of row header in pixels (was 50)
 
 interface CellInfo {
   value: string;
@@ -32,7 +33,7 @@ interface CellInfo {
   locked?: boolean;
 }
 
-export default function Grid({ sheetId }: GridProps) {
+export default function Grid({ sheetId, onCellSelect }: GridProps) {
   const [cells, setCells] = useState<Map<string, CellInfo>>(new Map());
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
@@ -72,6 +73,8 @@ export default function Grid({ sheetId }: GridProps) {
   const columnContextMenuRef = useRef<HTMLDivElement>(null);
   const cellContextMenuRef = useRef<HTMLDivElement>(null);
   const fillOptionsRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Load freeze panes configuration
   useEffect(() => {
@@ -123,85 +126,91 @@ export default function Grid({ sheetId }: GridProps) {
   const loadData = useCallback(
     async (startRow: number, endRow: number) => {
       try {
-        const data = await invoke<CellData[]>("get_sheet_data", {
-          sheetId,
-          startRow,
-          endRow,
+        // Validate and clamp coordinates
+        const validStartRow = Math.max(0, Math.min(startRow, TOTAL_ROWS - 1));
+        const validEndRow = Math.max(validStartRow, Math.min(endRow, TOTAL_ROWS - 1));
+        
+        if (!isValidCoordinate(validStartRow, 0, TOTAL_ROWS, TOTAL_COLS) || 
+            !isValidCoordinate(validEndRow, 0, TOTAL_ROWS, TOTAL_COLS)) {
+          console.warn('Invalid row range for data loading:', { startRow, endRow, validStartRow, validEndRow });
+          return;
+        }
+
+        // PERFORMANCE OPTIMIZATION: Load all data in parallel batches instead of per-cell
+        const [data, conditionalFormats, validations, comments] = await Promise.all([
+          // Main cell data
+          invoke<CellData[]>("get_sheet_data", {
+            sheetId,
+            startRow: validStartRow,
+            endRow: validEndRow,
+          }),
+          // Batch load conditional formats for the range
+          invoke<ConditionalFormatResult[]>("get_conditional_formats_range", {
+            sheetId,
+            startRow: validStartRow,
+            endRow: validEndRow,
+            startCol: 0,
+            endCol: TOTAL_COLS - 1,
+          }).catch(() => []), // Fallback to empty array if not implemented
+          // Batch load validations for the range  
+          invoke<ValidationConfig[]>("get_validations_range", {
+            sheetId,
+            startRow: validStartRow,
+            endRow: validEndRow,
+            startCol: 0,
+            endCol: TOTAL_COLS - 1,
+          }).catch(() => []), // Fallback to empty array if not implemented
+          // Batch load comments for the range
+          invoke<Comment[]>("get_comments_range", {
+            sheetId,
+            startRow: validStartRow,
+            endRow: validEndRow,
+            startCol: 0,
+            endCol: TOTAL_COLS - 1,
+          }).catch(() => []), // Fallback to empty array if not implemented
+        ]);
+
+        // Create lookup maps for O(1) access
+        const formatMap = new Map<string, ConditionalFormatResult>();
+        const validationMap = new Map<string, ValidationConfig>();
+        const commentMap = new Map<string, Comment>();
+
+        conditionalFormats.forEach(format => {
+          if (format.row !== undefined && format.col !== undefined) {
+            formatMap.set(`${format.row}-${format.col}`, format);
+          }
+        });
+
+        validations.forEach(validation => {
+          if (validation.row !== undefined && validation.col !== undefined) {
+            validationMap.set(`${validation.row}-${validation.col}`, validation);
+          }
+        });
+
+        comments.forEach(comment => {
+          if (comment.row !== undefined && comment.col !== undefined) {
+            commentMap.set(`${comment.row}-${comment.col}`, comment);
+          }
         });
 
         const newCells = new Map(cells);
 
-        // Load cell data, conditional formatting, and validation
+        // Process cell data with O(1) lookups instead of individual API calls
         for (const cell of data) {
           const key = `${cell.row}-${cell.col}`;
 
-          // Get conditional formatting for this cell
-          let conditionalFormat: ConditionalFormatResult | undefined;
-          try {
-            conditionalFormat = await invoke<ConditionalFormatResult | null>(
-              "evaluate_cell_conditional_format",
-              {
-                sheetId,
-                row: cell.row,
-                col: cell.col,
-              }
-            ) || undefined;
-          } catch (error) {
-            // Conditional formatting evaluation failed, continue without it
-            console.warn("Failed to evaluate conditional format:", error);
-          }
-
-          // Get validation config for this cell
-          let validation: ValidationConfig | undefined;
-          try {
-            validation = await invoke<ValidationConfig | null>(
-              "get_cell_validation",
-              {
-                sheetId,
-                row: cell.row,
-                col: cell.col,
-              }
-            ) || undefined;
-          } catch (error) {
-            console.warn("Failed to get validation:", error);
-          }
-
-          // Get comment for this cell
-          let comment: Comment | undefined;
-          try {
-            comment = await invoke<Comment | null>(
-              "get_comment",
-              {
-                sheetId,
-                row: cell.row,
-                col: cell.col,
-              }
-            ) || undefined;
-          } catch (error) {
-            console.warn("Failed to get comment:", error);
-          }
-
-          // Get cell locked status
-          let locked: boolean | undefined;
-          try {
-            // We'll fetch locked status separately since we don't want to call it for every cell
-            // during initial load for performance reasons
-            locked = undefined; // We'll handle this differently
-          } catch (error) {
-            console.warn("Failed to get cell locked status:", error);
-          }
-
+          // Handle sparkline data (only if needed)
           if (cell.sparkline) {
             try {
-                const sData = await invoke<number[]>("get_sparkline_data", {
-                    sheetId,
-                    dataRange: cell.sparkline.data_range,
-                });
-                const newSparklineData = new Map(sparklineData);
-                newSparklineData.set(key, sData);
-                setSparklineData(newSparklineData);
+              const sData = await invoke<number[]>("get_sparkline_data", {
+                sheetId,
+                dataRange: cell.sparkline.data_range,
+              });
+              const newSparklineData = new Map(sparklineData);
+              newSparklineData.set(key, sData);
+              setSparklineData(newSparklineData);
             } catch (error) {
-                console.warn("Failed to get sparkline data:", error);
+              console.warn("Failed to get sparkline data:", error);
             }
           }
 
@@ -210,12 +219,12 @@ export default function Grid({ sheetId }: GridProps) {
             formula: cell.formula,
             isFormula: cell.is_formula,
             format: cell.format,
-            conditionalFormat,
-            validation,
-            comment,
+            conditionalFormat: formatMap.get(key),
+            validation: validationMap.get(key),
+            comment: commentMap.get(key),
             hyperlink: cell.hyperlink,
             sparkline: cell.sparkline,
-            locked,
+            locked: undefined, // We'll handle this on-demand for performance
           });
         }
 
@@ -229,10 +238,19 @@ export default function Grid({ sheetId }: GridProps) {
 
   const rowVirtualizer = useVirtualizer({
     count: TOTAL_ROWS,
-    getScrollElement: () => document.querySelector(".virtual-grid"),
+    getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
-    overscan: 10,
+    overscan: 20, // Increased overscan for smoother scrolling with large datasets
+    scrollBehavior: 'auto', // Optimize for performance
   });
+
+  // Ensure initial visible data is loaded before any scroll occurs
+  useEffect(() => {
+    // Load larger initial dataset for better UX with Excel-scale grid
+    const start = 0;
+    const end = Math.min(TOTAL_ROWS - 1, 200); // Load 200 rows initially instead of 100
+    loadData(start, end);
+  }, [sheetId, loadData]);
 
   // Debounce data loading to avoid excessive API calls during rapid scrolling
   useEffect(() => {
@@ -241,10 +259,10 @@ export default function Grid({ sheetId }: GridProps) {
       const start = visibleRows[0].index;
       const end = visibleRows[visibleRows.length - 1].index;
 
-      // Create a debounced version of loadData
+      // Create a debounced version of loadData with optimized timing
       const timeoutId = setTimeout(() => {
         loadData(start, end);
-      }, 100); // 100ms debounce
+      }, 50); // Reduced to 50ms for better responsiveness with batch loading
 
       // Cleanup function to cancel the timeout if the effect runs again quickly
       return () => clearTimeout(timeoutId);
@@ -1240,7 +1258,20 @@ export default function Grid({ sheetId }: GridProps) {
 
   // Main render
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+    <div 
+      className="grid-container"
+      ref={containerRef}
+      style={{
+        width: '100%',
+        height: '100%',
+        position: 'relative',
+        outline: 'none',
+        backgroundColor: '#1e1e1e',
+        color: '#e0e0e0',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       {/* Column Headers */}
       <div style={{
         display: "flex",
@@ -1358,7 +1389,7 @@ export default function Grid({ sheetId }: GridProps) {
                 setShowColumnContextMenu({ col: colIndex, x: e.clientX, y: e.clientY });
               }}
             >
-              {String.fromCharCode(65 + (colIndex % 26)) + (colIndex >= 26 ? Math.floor(colIndex / 26).toString() : '')}
+              {colIndexToLetter(colIndex)}
               {/* Resize handle */}
               <div
                 style={{
@@ -1385,7 +1416,7 @@ export default function Grid({ sheetId }: GridProps) {
             </div>
           );
         })}
-      </div>
+        </div>
       
       {/* Grid container with virtualization */}
       <div
@@ -1396,6 +1427,7 @@ export default function Grid({ sheetId }: GridProps) {
           position: "relative",
           height: "100%",
         }}
+        ref={scrollRef}
       >
         {/* Render frozen rows if any */}
         {freezePanes && Array.from({ length: freezePanes.row }).map((_, rowIndex) => {
@@ -1702,11 +1734,29 @@ export default function Grid({ sheetId }: GridProps) {
                           // For now, we'll just select the cell
                         }
                       } else {
+                        // Validate coordinates before selection
+                        if (!isValidCoordinate(rowIndex, colIndex, TOTAL_ROWS, TOTAL_COLS)) {
+                          console.warn('Invalid cell coordinates for selection:', { rowIndex, colIndex });
+                          return;
+                        }
+                        
                         // Start drag selection
                         setSelectedCell({ row: rowIndex, col: colIndex });
                         setSelectedRange(null);
                         setIsDragging(true);
                         setDragStart({ row: rowIndex, col: colIndex });
+                        
+                        // Call onCellSelect callback
+                        if (onCellSelect) {
+                          const cellInfo = cells.get(`${rowIndex}-${colIndex}`);
+                          onCellSelect(
+                            rowIndex, 
+                            colIndex, 
+                            cellInfo?.value || "",
+                            cellInfo?.formula,
+                            cellInfo?.isFormula || false
+                          );
+                        }
                       }
                     }}
                     onMouseEnter={() => {
@@ -1943,6 +1993,13 @@ export default function Grid({ sheetId }: GridProps) {
         
         {/* Render virtualized rows (non-frozen) */}
         {/* Frozen rows are skipped here since they're rendered separately above */}
+        <div
+          style={{
+            height: `${TOTAL_ROWS * ROW_HEIGHT}px`,
+            position: "relative",
+            width: "100%",
+          }}
+        >
         {rowVirtualizer.getVirtualItems().map((virtualRow) => {
           // Skip frozen rows (already rendered), filtered rows, and hidden rows
           if ((freezePanes && virtualRow.index < freezePanes.row) ||
@@ -2031,7 +2088,7 @@ export default function Grid({ sheetId }: GridProps) {
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
-                setShowRowContextMenu({ row: virtualRow.index, x: e.clientX, y: e.clientY });
+                setShowRowContextMenu({ row: virtualRow.index, x: e.clientX - virtualRow.start, y: e.clientY });
               }}
             >
               {virtualRow.index + 1}
@@ -2239,11 +2296,29 @@ export default function Grid({ sheetId }: GridProps) {
                         // For now, we'll just select the cell
                       }
                     } else {
+                      // Validate coordinates before selection
+                      if (!isValidCoordinate(virtualRow.index, colIndex, TOTAL_ROWS, TOTAL_COLS)) {
+                        console.warn('Invalid cell coordinates for selection:', { row: virtualRow.index, colIndex });
+                        return;
+                      }
+                      
                       // Start drag selection
                       setSelectedCell({ row: virtualRow.index, col: colIndex });
                       setSelectedRange(null);
                       setIsDragging(true);
                       setDragStart({ row: virtualRow.index, col: colIndex });
+                      
+                      // Call onCellSelect callback
+                      if (onCellSelect) {
+                        const cellInfo = cells.get(`${virtualRow.index}-${colIndex}`);
+                        onCellSelect(
+                          virtualRow.index, 
+                          colIndex, 
+                          cellInfo?.value || "",
+                          cellInfo?.formula,
+                          cellInfo?.isFormula || false
+                        );
+                      }
                     }
                   }}
                   onMouseEnter={() => {
@@ -3024,6 +3099,7 @@ export default function Grid({ sheetId }: GridProps) {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

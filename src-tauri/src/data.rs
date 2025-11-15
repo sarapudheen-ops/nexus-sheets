@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 // Using BTreeMap instead of HashMap for better memory density and iteration order
 pub type CellMap = BTreeMap<(usize, usize), Cell>;
 
+// Excel compatibility constants
+pub const EXCEL_MAX_ROWS: usize = 1_048_576;  // Excel's maximum rows
+pub const EXCEL_MAX_COLS: usize = 16_384;    // Excel's maximum columns
+
 // Cell formatting structures
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CellFormat {
@@ -2566,44 +2570,57 @@ impl Sheet {
         }
 
         let start = Self::parse_cell_ref(parts[0])
-            .ok_or_else(|| "Invalid start cell reference".to_string())?;
+            .ok_or_else(|| format!("Invalid start cell reference: {}", parts[0]))?;
         let end = Self::parse_cell_ref(parts[1])
-            .ok_or_else(|| "Invalid end cell reference".to_string())?;
+            .ok_or_else(|| format!("Invalid end cell reference: {}", parts[1]))?;
 
-        Ok((start.1, start.0, end.1, end.0))
+        // Ensure proper ordering (start <= end)
+        let (start_row, start_col) = (start.1, start.0);
+        let (end_row, end_col) = (end.1, end.0);
+        
+        Ok((
+            start_row.min(end_row),
+            start_col.min(end_col),
+            start_row.max(end_row),
+            start_col.max(end_col)
+        ))
     }
 
-    /// Parse a cell reference like "A1" into (col, row)
+    /// Parse a cell reference like "A1" into (col, row) - returns 0-based coordinates
     fn parse_cell_ref(cell_ref: &str) -> Option<(usize, usize)> {
         let cell_ref = cell_ref.trim();
+        
+        if cell_ref.is_empty() {
+            return None;
+        }
 
         // Handle absolute references by removing $ signs
         let cell_ref = cell_ref.replace("$", "");
 
-        let mut col_str = String::new();
-        let mut row_str = String::new();
-        let mut in_row = false;
+        // Use regex to properly parse cell reference
+        let re = regex::Regex::new(r"^([A-Za-z]+)(\d+)$").ok()?;
+        let captures = re.captures(&cell_ref)?;
+        
+        let col_str = captures.get(1)?.as_str();
+        let row_str = captures.get(2)?.as_str();
 
-        for ch in cell_ref.chars() {
-            if ch.is_ascii_alphabetic() && !in_row {
-                col_str.push(ch.to_ascii_uppercase());
-            } else if ch.is_numeric() {
-                in_row = true;
-                row_str.push(ch);
-            } else {
-                return None;
-            }
-        }
-
-        if col_str.is_empty() || row_str.is_empty() {
+        // Parse column letters to 0-based index
+        let col = crate::formula::dependency::letter_to_col(col_str).ok()?;
+        
+        // Parse row number (1-based) and convert to 0-based
+        let row = row_str.parse::<usize>().ok()?;
+        
+        // Validate row number (must be >= 1 in Excel notation)
+        if row == 0 {
             return None;
         }
-
-        let col = crate::formula::dependency::letter_to_col(&col_str).ok()?;
-        let row = row_str.parse::<usize>().ok()?;
-
-        // Convert from 1-based to 0-based
-        if row == 0 { None } else { Some((col, row - 1)) }
+        
+        // Validate bounds
+        if col >= 16384 || row > 1048576 {
+            return None;
+        }
+        
+        Some((col, row - 1)) // Convert to 0-based
     }
     
     /// Check if a range has spill overlap with any existing spill ranges
@@ -2928,7 +2945,7 @@ impl Eq for FormulaCacheKey {}
 
 // Cache for storing expensive formula evaluations
 pub struct FormulaMemoizationCache {
-    cache: std::sync::Mutex<HashMap<FormulaCacheKey, crate::formula::evaluator::CellValue>>,
+    cache: std::sync::Mutex<HashMap<FormulaCacheKey, crate::formula::CellValue>>,
 }
 
 impl FormulaMemoizationCache {
@@ -2938,11 +2955,11 @@ impl FormulaMemoizationCache {
         }
     }
     
-    pub fn get(&self, key: &FormulaCacheKey) -> Option<crate::formula::evaluator::CellValue> {
+    pub fn get(&self, key: &FormulaCacheKey) -> Option<crate::formula::CellValue> {
         self.cache.lock().unwrap().get(key).cloned()
     }
     
-    pub fn set(&self, key: FormulaCacheKey, value: crate::formula::evaluator::CellValue) {
+    pub fn set(&self, key: FormulaCacheKey, value: crate::formula::CellValue) {
         self.cache.lock().unwrap().insert(key, value);
     }
     

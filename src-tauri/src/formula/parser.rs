@@ -9,6 +9,7 @@ pub enum TokenType {
     Function(String),
     CellRef(CellReference),
     SheetCellRef(String, CellReference), // Sheet name + cell reference like Sheet1!A1
+    #[allow(dead_code)]
     Range(CellReference, CellReference),
     SheetRange(String, CellReference, CellReference), // Sheet name + range like Sheet1!A1:B10
     Operator(Operator),
@@ -126,6 +127,7 @@ impl CellReference {
 #[derive(Debug, Clone)]
 pub struct Token {
     pub token_type: TokenType,
+    #[allow(dead_code)]
     pub position: usize,
 }
 
@@ -195,7 +197,7 @@ impl Parser {
     }
 
     fn read_cell_reference(&mut self) -> Result<CellReference, FormulaError> {
-        let start = self.position;
+        let _start = self.position;
         let mut col_absolute = false;
         let mut row_absolute = false;
 
@@ -265,7 +267,7 @@ impl Parser {
     pub fn tokenize(&mut self) -> Result<Vec<Token>, FormulaError> {
         let mut tokens = Vec::new();
 
-        while let Some(ch) = self.current_char {
+        while self.current_char.is_some() {
             self.skip_whitespace();
 
             if self.current_char.is_none() {

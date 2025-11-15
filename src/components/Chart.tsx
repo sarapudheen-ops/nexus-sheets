@@ -13,7 +13,7 @@ import {
   ChartOptions as ChartJSOptions,
 } from 'chart.js';
 import { Line, Bar, Pie, Doughnut, Scatter } from 'react-chartjs-2';
-import { invoke } from '@tauri-apps/api/tauri';
+import { invoke } from '@tauri-apps/api/core';
 import { Chart as ChartType, ChartData as ChartDataType } from '../types';
 
 // Register Chart.js components
