@@ -740,8 +740,100 @@ pub fn paste_range(sheet_id: String, start_row: usize, start_col: usize, data: V
 }
 
 #[tauri::command]
-pub fn get_clipboard_data() -> Result<Option<()>, String> {
-    Ok(None)
+pub fn copy_cells_to_clipboard(
+    sheet_id: String,
+    start_row: usize,
+    start_col: usize,
+    end_row: usize,
+    end_col: usize,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook.get_sheet_by_id(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let mut clipboard_data = ClipboardData::new(sheet_id, start_row, start_col, end_row, end_col, false);
+
+    for row in start_row..=end_row {
+        for col in start_col..=end_col {
+            if let Some(cell) = sheet.get_cell(row, col) {
+                clipboard_data.add_cell(row, col, cell.clone());
+            }
+        }
+    }
+
+    let mut clipboard = data_store.clipboard.lock().map_err(|e| e.to_string())?;
+    *clipboard = Some(clipboard_data);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cut_cells_to_clipboard(
+    sheet_id: String,
+    start_row: usize,
+    start_col: usize,
+    end_row: usize,
+    end_col: usize,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook.get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    let mut clipboard_data = ClipboardData::new(sheet_id, start_row, start_col, end_row, end_col, true);
+
+    for row in start_row..=end_row {
+        for col in start_col..=end_col {
+            if let Some(cell) = sheet.cells.get(&(row, col)) {
+                clipboard_data.add_cell(row, col, cell.clone());
+            }
+        }
+    }
+
+    // For cut operation, we clear the original cells
+    for row in start_row..=end_row {
+        for col in start_col..=end_col {
+            sheet.cells.remove(&(row, col));
+        }
+    }
+
+    let mut clipboard = data_store.clipboard.lock().map_err(|e| e.to_string())?;
+    *clipboard = Some(clipboard_data);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn paste_from_clipboard(
+    sheet_id: String,
+    target_row: usize,
+    target_col: usize,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let clipboard = data_store.clipboard.lock().map_err(|e| e.to_string())?;
+    let clipboard_data = clipboard.as_ref().ok_or_else(|| "No clipboard data".to_string())?;
+
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook.get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Paste cells to the target position
+    for clipboard_cell in &clipboard_data.cells {
+        let new_row = target_row + (clipboard_cell.row - clipboard_data.start_row);
+        let new_col = target_col + (clipboard_cell.col - clipboard_data.start_col);
+
+        sheet.set_cell(new_row, new_col, clipboard_cell.cell.clone());
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_clipboard_data() -> Result<Option<ClipboardData>, String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let clipboard = data_store.clipboard.lock().map_err(|e| e.to_string())?;
+    Ok(clipboard.clone())
 }
 
 #[tauri::command]
