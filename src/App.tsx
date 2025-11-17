@@ -14,8 +14,14 @@ import ChartDialog from "./components/ChartDialog";
 import SheetProtection from "./components/SheetProtection";
 import PrintPreview from "./components/PrintPreview";
 import MenuBar from "./components/MenuBar";
+import FormatCellsDialog from "./components/FormatCellsDialog";
+import SortDialog from "./components/SortDialog";
+import FilterDialog from "./components/FilterDialog";
+import { AppShell, Burger, Group } from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
 
 function App() {
+  const [opened, { toggle }] = useDisclosure();
   const [sheets, setSheets] = useState<SheetMetadata[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -34,6 +40,13 @@ function App() {
   const [editingChart, setEditingChart] = useState<ChartType | null>(null);
   const [isSheetProtectionOpen, setIsSheetProtectionOpen] = useState(false);
   const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
+  const [isFormatCellsOpen, setIsFormatCellsOpen] = useState(false);
+  const [isSortDialogOpen, setIsSortDialogOpen] = useState(false);
+  const [isFilterDialogOpen, setIsFilterDialogOpen] = useState(false);
+  const [selection, setSelection] = useState<{
+    start: { row: number; col: number };
+    end: { row: number; col: number };
+  } | null>(null);
 
   useEffect(() => {
     loadSheets();
@@ -499,81 +512,104 @@ function App() {
     }
   };
 
+  const handleSortApplied = () => {
+    setIsSortDialogOpen(false);
+    loadSheets();
+  };
+
   return (
-    <div className="app">
-      <MenuBar
-        onNewSheet={createSheet}
-        onOpen={handleImportFile}
-        onSave={handleSaveWorkbook}
-        onExport={handleExportFile}
-        onPrint={handlePrint}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onFind={() => setFindReplaceMode("find")}
-        onReplace={() => setFindReplaceMode("replace")}
-        onNameManager={() => setIsNameManagerOpen(true)}
-        onChartDialog={() => setIsChartDialogOpen(true)}
-        onSheetProtection={() => setIsSheetProtectionOpen(true)}
-      />
-      <FormulaBar
-        cellRef={getCellRef()}
-        value={selectedCell?.value || ""}
-        formula={selectedCell?.formula}
-        isFormula={selectedCell?.isFormula || false}
-        onValueChange={setFormulaBarValue}
-        onSubmit={handleFormulaBarSubmit}
-      />
-      <FormatToolbar
-        sheetId={activeSheetId}
-        selectedCell={
-          selectedCell ? { row: selectedCell.row, col: selectedCell.col } : null
-        }
-        onFormatApplied={handleFormatApplied}
-      />
-      <div className="toolbar">
-        <button className="btn-primary icon-btn" onClick={handleUndo} title="Undo (Ctrl+Z)">↶</button>
-        <button className="btn-primary icon-btn" onClick={handleRedo} title="Redo (Ctrl+Y)">↷</button>
-        <button className="btn-primary icon-btn" onClick={() => setIsNameManagerOpen(true)} title="Name Manager">Nm</button>
-        <button className="btn-primary icon-btn" onClick={() => setFindReplaceMode("find")} title="Find (Ctrl+F)">F</button>
-        <button className="btn-primary icon-btn" onClick={() => setFindReplaceMode("replace")} title="Replace (Ctrl+H)">R</button>
-        <button className="btn-primary icon-btn" onClick={() => setIsChartDialogOpen(true)} title="Create Chart">📊</button>
-        <button className="btn-primary icon-btn" onClick={() => setIsSheetProtectionOpen(true)} title="Sheet Protection">🔒</button>
-        <button className="btn-primary icon-btn" onClick={handleSaveWorkbook} title="Save Workbook">💾</button>
-        <button className="btn-primary icon-btn" onClick={handleImportFile} title="Import File">📥</button>
-        <button className="btn-primary icon-btn" onClick={handleExportFile} title="Export File">📤</button>
-        <button className="btn-primary icon-btn" onClick={handlePrint} title="Print / Export PDF">🖨️</button>
-      </div>
-      <Tabs
-        sheets={sheets}
-        activeSheetId={activeSheetId}
-        onTabClick={setActiveSheetId}
-        onAddSheet={createSheet}
-        onDeleteSheet={deleteSheet}
-        onRenameSheet={renameSheet}
-        onReorderSheets={reorderSheets}
-        onDuplicateSheet={duplicateSheet}
-        onHideSheet={hideSheet}
-        onUnhideSheet={unhideSheet}
-        onSetTabColor={setTabColor}
-        hiddenSheets={sheets.filter(sheet => sheet.hidden).map(sheet => sheet.id)}
-      />
-      <div className="grid-container" style={{ position: 'relative' }}>
-        {activeSheetId && (
-          <>
-            <Grid sheetId={activeSheetId} onCellSelect={handleCellSelect} />
-            {charts.map((chart) => (
-              <Chart
-                key={chart.id}
-                chart={chart}
+    <AppShell
+      header={{ height: 60 }}
+      navbar={{ width: 300, breakpoint: 'sm', collapsed: { mobile: !opened } }}
+      padding="md"
+    >
+      <AppShell.Header>
+        <Group h="100%" px="md">
+          <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+          <MenuBar
+            onNewSheet={createSheet}
+            onOpen={handleImportFile}
+            onSave={handleSaveWorkbook}
+            onExport={handleExportFile}
+            onPrint={handlePrint}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onFind={() => setFindReplaceMode("find")}
+            onReplace={() => setFindReplaceMode("replace")}
+            onNameManager={() => setIsNameManagerOpen(true)}
+            onChartDialog={() => setIsChartDialogOpen(true)}
+            onSheetProtection={() => setIsSheetProtectionOpen(true)}
+            onFormatCells={() => setIsFormatCellsOpen(true)}
+            onSort={() => setIsSortDialogOpen(true)}
+            onFilter={() => setIsFilterDialogOpen(true)}
+          />
+        </Group>
+      </AppShell.Header>
+      <AppShell.Navbar p="md">
+        <FormatToolbar
+          sheetId={activeSheetId}
+          selectedCell={
+            selectedCell ? { row: selectedCell.row, col: selectedCell.col } : null
+          }
+          onFormatApplied={handleFormatApplied}
+        />
+      </AppShell.Navbar>
+      <AppShell.Main>
+        <FormulaBar
+          cellRef={getCellRef()}
+          value={selectedCell?.value || ""}
+          formula={selectedCell?.formula}
+          isFormula={selectedCell?.isFormula || false}
+          onValueChange={setFormulaBarValue}
+          onSubmit={handleFormulaBarSubmit}
+        />
+        <div className="grid-container" style={{ position: 'relative' }}>
+          {activeSheetId && (
+            <>
+              <Grid
                 sheetId={activeSheetId}
-                onUpdate={handleChartUpdate}
-                onDelete={handleChartDelete}
-                onEdit={handleChartEdit}
+                onCellSelect={handleCellSelect}
+                onSelectionChange={(newSelection) => {
+                  if (newSelection) {
+                    setSelection({
+                      start: { row: newSelection.start_row, col: newSelection.start_col },
+                      end: { row: newSelection.end_row, col: newSelection.end_col },
+                    });
+                  } else {
+                    setSelection(null);
+                  }
+                }}
               />
-            ))}
-          </>
-        )}
-      </div>
+              {charts.map((chart) => (
+                <Chart
+                  key={chart.id}
+                  chart={chart}
+                  sheetId={activeSheetId}
+                  onUpdate={handleChartUpdate}
+                  onDelete={handleChartDelete}
+                  onEdit={handleChartEdit}
+                />
+              ))}
+            </>
+          )}
+        </div>
+      </AppShell.Main>
+      <AppShell.Footer p="md">
+        <Tabs
+          sheets={sheets}
+          activeSheetId={activeSheetId}
+          onTabClick={setActiveSheetId}
+          onAddSheet={createSheet}
+          onDeleteSheet={deleteSheet}
+          onRenameSheet={renameSheet}
+          onReorderSheets={reorderSheets}
+          onDuplicateSheet={duplicateSheet}
+          onHideSheet={hideSheet}
+          onUnhideSheet={unhideSheet}
+          onSetTabColor={setTabColor}
+          hiddenSheets={sheets.filter(sheet => sheet.hidden).map(sheet => sheet.id)}
+        />
+      </AppShell.Footer>
       <NameManager
         isOpen={isNameManagerOpen}
         onClose={() => setIsNameManagerOpen(false)}
@@ -604,7 +640,35 @@ function App() {
         isOpen={isPrintPreviewOpen}
         onClose={() => setIsPrintPreviewOpen(false)}
       />
-    </div>
+      <FormatCellsDialog
+        isOpen={isFormatCellsOpen}
+        onClose={() => setIsFormatCellsOpen(false)}
+        sheetId={activeSheetId}
+        selectedCell={selectedCell}
+        onFormatApplied={handleFormatApplied}
+      />
+      {selection && (
+        <SortDialog
+          isOpen={isSortDialogOpen}
+          onClose={() => setIsSortDialogOpen(false)}
+          sheetId={activeSheetId}
+          selection={selection}
+          onSortApplied={handleSortApplied}
+        />
+      )}
+      {selection && (
+        <FilterDialog
+          isOpen={isFilterDialogOpen}
+          onClose={() => setIsFilterDialogOpen(false)}
+          onFilterApplied={() => {
+            setIsFilterDialogOpen(false);
+            // Add logic to refresh the grid
+          }}
+          sheetId={activeSheetId}
+          selection={selection}
+        />
+      )}
+    </AppShell>
   );
 }
 

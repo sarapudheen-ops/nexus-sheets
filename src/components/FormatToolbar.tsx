@@ -8,6 +8,7 @@ import {
   VerticalAlignment,
   NumberFormat,
 } from "../types";
+import { ActionIcon, ColorInput, SegmentedControl, Select, Switch, Tooltip, Group } from "@mantine/core";
 
 interface FormatToolbarProps {
   sheetId: string;
@@ -22,7 +23,7 @@ export default function FormatToolbar({
 }: FormatToolbarProps) {
   const [_currentFormat, setCurrentFormat] = useState<CellFormat | null>(null);
   const [fontFamily, setFontFamily] = useState("Arial");
-  const [fontSize, setFontSize] = useState(12);
+  const [fontSize, setFontSize] = useState("12");
   const [fontColor, setFontColor] = useState("#000000");
   const [backgroundColor, setBackgroundColor] = useState("#ffffff");
   const [bold, setBold] = useState(false);
@@ -73,7 +74,7 @@ export default function FormatToolbar({
         setCurrentFormat(format);
         if (format.text_format) {
           setFontFamily(format.text_format.font_family || "Arial");
-          setFontSize(format.text_format.font_size || 12);
+          setFontSize(format.text_format.font_size?.toString() || "12");
           setFontColor(format.text_format.color || "#000000");
           setBold(format.text_format.bold);
           setItalic(format.text_format.italic);
@@ -98,7 +99,7 @@ export default function FormatToolbar({
 
     const textFormat: TextFormat = {
       font_family: fontFamily,
-      font_size: fontSize,
+      font_size: Number(fontSize),
       color: fontColor,
       bold,
       italic,
@@ -174,139 +175,78 @@ export default function FormatToolbar({
     }
   };
 
+  useEffect(() => {
+    if(selectedCell) {
+      applyFormat();
+    }
+  }, [fontFamily, fontSize, bold, italic, underline, fontColor, backgroundColor, horizontalAlign, verticalAlign, numberFormat, wrapText]);
+
   return (
-    <div className="format-toolbar">
-      <div className="toolbar-section">
-        <label>Font:</label>
-        <select
+    <div style={{ padding: '10px' }}>
+      <Group>
+        <Select
+          label="Font"
           value={fontFamily}
-          onChange={(e) => setFontFamily(e.target.value)}
-        >
-          <option value="Arial">Arial</option>
-          <option value="Times New Roman">Times New Roman</option>
-          <option value="Courier New">Courier New</option>
-          <option value="Verdana">Verdana</option>
-          <option value="Georgia">Georgia</option>
-        </select>
-
-        <select
+          onChange={(value) => setFontFamily(value || "Arial")}
+          data={["Arial", "Times New Roman", "Courier New", "Verdana", "Georgia"]}
+        />
+        <Select
+          label="Size"
           value={fontSize}
-          onChange={(e) => setFontSize(Number(e.target.value))}
-        >
-          {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32].map((size) => (
-            <option key={size} value={size}>
-              {size}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="toolbar-section">
-        <button
-          className={`toolbar-btn ${bold ? "active" : ""}`}
-          onClick={() => setBold(!bold)}
-          title="Bold"
-        >
-          <strong>B</strong>
-        </button>
-        <button
-          className={`toolbar-btn ${italic ? "active" : ""}`}
-          onClick={() => setItalic(!italic)}
-          title="Italic"
-        >
-          <em>I</em>
-        </button>
-        <button
-          className={`toolbar-btn ${underline ? "active" : ""}`}
-          onClick={() => setUnderline(!underline)}
-          title="Underline"
-        >
-          <u>U</u>
-        </button>
-      </div>
-
-      <div className="toolbar-section">
-        <label>Color:</label>
-        <input
-          type="color"
-          value={fontColor}
-          onChange={(e) => setFontColor(e.target.value)}
-          title="Font Color"
+          onChange={(value) => setFontSize(value || "12")}
+          data={["8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "32"]}
         />
-        <label>Background:</label>
-        <input
-          type="color"
-          value={backgroundColor}
-          onChange={(e) => setBackgroundColor(e.target.value)}
-          title="Background Color"
+      </Group>
+      <Group>
+        <Tooltip label="Bold">
+          <ActionIcon variant={bold ? "filled" : "default"} onClick={() => setBold(!bold)}>
+            <p style={{ fontWeight: 'bold' }}>B</p>
+          </ActionIcon>
+        </Tooltip>
+        <Tooltip label="Italic">
+          <ActionIcon variant={italic ? "filled" : "default"} onClick={() => setItalic(!italic)}>
+            <p style={{ fontStyle: 'italic' }}>I</p>
+          </ActionIcon>
+        </Tooltip>
+        <Tooltip label="Underline">
+          <ActionIcon variant={underline ? "filled" : "default"} onClick={() => setUnderline(!underline)}>
+            <p style={{ textDecoration: 'underline' }}>U</p>
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+      <Group>
+        <ColorInput label="Font Color" value={fontColor} onChange={setFontColor} />
+        <ColorInput label="Background Color" value={backgroundColor} onChange={setBackgroundColor} />
+      </Group>
+      <Group>
+        <SegmentedControl
+          value={horizontalAlign}
+          onChange={(value) => setHorizontalAlign(value as HorizontalAlignment)}
+          data={[
+            { label: 'Left', value: 'Left' },
+            { label: 'Center', value: 'Center' },
+            { label: 'Right', value: 'Right' },
+          ]}
         />
-      </div>
-
-      <div className="toolbar-section">
-        <button
-          className={`toolbar-btn ${horizontalAlign === "Left" ? "active" : ""}`}
-          onClick={() => setHorizontalAlign("Left")}
-          title="Align Left"
-        >
-          ⬅
-        </button>
-        <button
-          className={`toolbar-btn ${horizontalAlign === "Center" ? "active" : ""}`}
-          onClick={() => setHorizontalAlign("Center")}
-          title="Align Center"
-        >
-          ↔
-        </button>
-        <button
-          className={`toolbar-btn ${horizontalAlign === "Right" ? "active" : ""}`}
-          onClick={() => setHorizontalAlign("Right")}
-          title="Align Right"
-        >
-          ➡
-        </button>
-      </div>
-
-      <div className="toolbar-section">
-        <label>Number Format:</label>
-        <select
-          value={numberFormat}
-          onChange={(e) => setNumberFormat(e.target.value)}
-        >
-          <option value="General">General</option>
-          <option value="Number">Number</option>
-          <option value="Currency">Currency</option>
-          <option value="Percentage">Percentage</option>
-          <option value="Scientific">Scientific</option>
-        </select>
-      </div>
-
-      <div className="toolbar-section">
-        <label>
-          <input
-            type="checkbox"
-            checked={wrapText}
-            onChange={(e) => setWrapText(e.target.checked)}
-          />
-          Wrap Text
-        </label>
-      </div>
-
-      <div className="toolbar-section">
-        <label>
-          <input
-            type="checkbox"
-            checked={cellLocked}
-            onChange={toggleCellLock}
-          />
-          Lock Cell
-        </label>
-      </div>
-
-      <div className="toolbar-section">
-        <button className="apply-btn" onClick={applyFormat}>
-          Apply Format
-        </button>
-      </div>
+      </Group>
+      <Select
+        label="Number Format"
+        value={numberFormat}
+        onChange={(value) => setNumberFormat(value || "General")}
+        data={["General", "Number", "Currency", "Percentage", "Scientific"]}
+      />
+      <Group>
+        <Switch
+          checked={wrapText}
+          onChange={(event) => setWrapText(event.currentTarget.checked)}
+          label="Wrap Text"
+        />
+        <Switch
+          checked={cellLocked}
+          onChange={toggleCellLock}
+          label="Lock Cell"
+        />
+      </Group>
     </div>
   );
 }

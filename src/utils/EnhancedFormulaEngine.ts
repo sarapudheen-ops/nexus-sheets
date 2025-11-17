@@ -27,8 +27,6 @@ export interface FormulaContext {
 class EnhancedFormulaEngine {
   private formulaCache = new Map<string, { result: FormulaResult; timestamp: number }>();
   private dependencyGraph = new Map<string, Set<string>>();
-  private calculationQueue: string[] = [];
-  private isCalculating = false;
   private maxCacheSize = 10000;
   private cacheTimeout = 300000; // 5 minutes
 
@@ -70,7 +68,7 @@ class EnhancedFormulaEngine {
       if (!syntaxValidation.isValid) {
         return {
           value: null,
-          error: syntaxValidation.error,
+          error: syntaxValidation.error ?? null,
           warnings: [],
           executionTime: performance.now() - startTime,
           dependencies: [],
@@ -104,7 +102,7 @@ class EnhancedFormulaEngine {
       
       if (isComplex) {
         // Use async calculation for complex formulas
-        result = await this.evaluateAsync(formula, context, dependencies);
+        result = await this.evaluateAsync(dependencies);
       } else {
         // Use sync calculation for simple formulas
         result = await this.evaluateSync(formula, context, dependencies);
@@ -139,7 +137,7 @@ class EnhancedFormulaEngine {
   /**
    * Validate formula syntax
    */
-  private validateSyntax(formula: string): { isValid: boolean; error?: string } {
+  private validateSyntax(formula: string): { isValid: boolean; error?: string | null } {
     try {
       // Basic syntax checks
       if (!formula.startsWith('=')) {
@@ -179,7 +177,7 @@ class EnhancedFormulaEngine {
         }
       }
 
-      return { isValid: true };
+      return { isValid: true, error: null };
     } catch (error) {
       return { isValid: false, error: 'Syntax validation failed' };
     }
@@ -391,17 +389,12 @@ class EnhancedFormulaEngine {
    * Evaluate formula asynchronously
    */
   private async evaluateAsync(
-    formula: string,
-    context: FormulaContext,
     dependencies: string[]
   ): Promise<FormulaResult> {
-    const operationId = `formula-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     
     try {
       const result = await AsyncUtils.calculateFormula(
-        formula,
-        context.cellValues,
-        (progress) => {
+        (progress: any) => {
           // Progress callback could update UI
           console.log(`Formula calculation progress: ${progress}%`);
         }
@@ -457,7 +450,9 @@ class EnhancedFormulaEngine {
     // Clean cache if it's getting too large
     if (this.formulaCache.size >= this.maxCacheSize) {
       const oldestKey = this.formulaCache.keys().next().value;
-      this.formulaCache.delete(oldestKey);
+      if (oldestKey) {
+        this.formulaCache.delete(oldestKey);
+      }
     }
     
     this.formulaCache.set(key, {

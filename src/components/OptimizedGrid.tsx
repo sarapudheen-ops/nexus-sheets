@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { GridCore } from './grid/GridCore';
 import { CellInfo, GridState } from './grid/types';
@@ -39,11 +39,6 @@ export const OptimizedGrid: React.FC<OptimizedGridProps> = ({ sheetId, onCellSel
   // Refs for DOM elements
   const scrollRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-
-  // Memoized cell data optimized for performance
-  const optimizedCells = useMemo(() => {
-    return memoryManager.getCell.bind(memoryManager);
-  }, []);
 
   // Load data with comprehensive error handling and security
   const loadData = useCallback(

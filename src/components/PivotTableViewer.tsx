@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/tauri';
-import { Button } from './ui/Button';
-import { LoadingSpinner } from './ui/LoadingSpinner';
+import { invoke } from '@tauri-apps/api/core';
+import Button from './ui/Button';
+import LoadingSpinner from './ui/LoadingSpinner';
 import { useToast } from '../hooks/useToast';
 
 interface PivotCalculationResult {
@@ -46,7 +46,7 @@ export const PivotTableViewer: React.FC<PivotTableViewerProps> = ({
   const [calculationResult, setCalculationResult] = useState<PivotCalculationResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isExpanded, setIsExpanded] = useState(true);
-  const { showToast } = useToast();
+  const { showToast, showError, showSuccess } = useToast();
 
   // Calculate pivot table data
   const calculatePivotTable = useCallback(async () => {
@@ -60,10 +60,10 @@ export const PivotTableViewer: React.FC<PivotTableViewerProps> = ({
       if (result.success) {
         setCalculationResult(result);
       } else {
-        showToast(`Calculation failed: ${result.error}`, 'error');
+        showError(`Calculation failed: ${result.error}`);
       }
     } catch (error) {
-      showToast(`Failed to calculate pivot table: ${error}`, 'error');
+      showError(`Failed to calculate pivot table: ${error}`);
     } finally {
       setIsLoading(false);
     }
@@ -85,11 +85,11 @@ export const PivotTableViewer: React.FC<PivotTableViewerProps> = ({
         pivotTableId: pivotTable.id,
         newSheetName: `${pivotTable.name} - Results`,
       });
-      showToast('Pivot table exported to new sheet', 'success');
+      showSuccess('Pivot table exported to new sheet');
     } catch (error) {
-      showToast(`Failed to export: ${error}`, 'error');
+      showError(`Failed to export: ${error}`);
     }
-  }, [calculationResult, sheetId, pivotTable.id, pivotTable.name, showToast]);
+  }, [calculationResult, sheetId, pivotTable.id, pivotTable.name, showSuccess, showError]);
 
   // Load data on mount
   useEffect(() => {

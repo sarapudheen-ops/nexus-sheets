@@ -1,4 +1,4 @@
-import { CellData, CellFormat, ConditionalFormatResult, ValidationConfig, Comment, Hyperlink } from '../../types';
+import { CellFormat, ConditionalFormatResult, ValidationConfig, Comment, Hyperlink } from '../../types';
 
 // Core grid types optimized for performance
 export interface CellInfo {

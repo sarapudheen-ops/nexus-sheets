@@ -29,8 +29,6 @@ export interface LoadingProgress {
 
 export class ChunkedDataLoader {
   private chunks = new Map<string, ChunkInfo>();
-  private loadingQueue: string[] = [];
-  private isProcessingQueue = false;
   private chunkSize = 1000; // rows per chunk
   private maxConcurrentLoads = 3;
   private currentLoads = 0;
@@ -45,42 +43,6 @@ export class ChunkedDataLoader {
    */
   setProgressCallback(callback: (progress: LoadingProgress) => void): void {
     this.progressCallback = callback;
-  }
-
-  /**
-   * Get chunk key for coordinates
-   */
-  private getChunkKey(row: number, col: number): string {
-    const chunkRow = Math.floor(row / this.chunkSize);
-    const chunkCol = Math.floor(col / 100); // 100 columns per chunk
-    return `${chunkRow}-${chunkCol}`;
-  }
-
-  /**
-   * Get chunk info for coordinates
-   */
-  private getChunkInfo(row: number, col: number): ChunkInfo {
-    const chunkKey = this.getChunkKey(row, col);
-    
-    if (!this.chunks.has(chunkKey)) {
-      const chunkRow = Math.floor(row / this.chunkSize);
-      const chunkCol = Math.floor(col / 100);
-      
-      const chunkInfo: ChunkInfo = {
-        startRow: chunkRow * this.chunkSize,
-        endRow: (chunkRow + 1) * this.chunkSize - 1,
-        startCol: chunkCol * 100,
-        endCol: (chunkCol + 1) * 100 - 1,
-        loaded: false,
-        loading: false,
-        lastAccessed: Date.now(),
-        size: 0
-      };
-      
-      this.chunks.set(chunkKey, chunkInfo);
-    }
-    
-    return this.chunks.get(chunkKey)!;
   }
 
   /**
@@ -115,7 +77,7 @@ export class ChunkedDataLoader {
       for (const chunkKey of chunks) {
         const chunkData = memoryManager.getCell(`chunk:${chunkKey}`);
         if (chunkData) {
-          const cells = chunkData as CellData[];
+          const cells = chunkData as unknown as CellData[];
           for (const cell of cells) {
             if (cell.row >= startRow && cell.row <= endRow &&
                 cell.col >= startCol && cell.col <= endCol) {
