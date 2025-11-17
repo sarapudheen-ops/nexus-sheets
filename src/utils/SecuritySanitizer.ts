@@ -111,7 +111,7 @@ class SecuritySanitizer {
       for (const pattern of this.suspiciousPatterns) {
         if (pattern.test(formula)) {
           threats.push(`Suspicious pattern detected: ${pattern.source}`);
-          threatLevel = Math.max(threatLevel as any, SecurityThreatLevel.MEDIUM as any) as SecurityThreatLevel;
+          threatLevel = SecurityThreatLevel.MEDIUM;
           
           // Remove suspicious content
           sanitizedContent = sanitizedContent.replace(pattern, '[REMOVED]');
@@ -216,7 +216,7 @@ class SecuritySanitizer {
     return {
       threatLevel,
       threats,
-      sanitizedContent: blocked ? null : sanitizedContent,
+      sanitizedContent: blocked ? '' : sanitizedContent,
       blocked
     };
   }
@@ -486,7 +486,7 @@ export const SecurityUtils = {
     threatsByCategory: Record<string, number>;
     recommendations: string[];
   } {
-    const scan = securitySanitizer.scanObjectForThreats(data);
+    const scan = (securitySanitizer as any).scanObjectForThreats(data);
     
     const recommendations: string[] = [];
     

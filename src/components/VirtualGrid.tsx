@@ -35,6 +35,7 @@ interface RenderMetrics {
   totalRenderTime: number;
   cellsRendered: number;
   cacheHitRate: number;
+
   memoryUsage: number;
 }
 
@@ -52,14 +53,12 @@ const OVERSCAN_COLS = 3;
 const SCROLL_DEBOUNCE_MS = 16; // ~60fps
 const RENDER_BATCH_SIZE = 100;
 const CACHE_SIZE_LIMIT = 10000;
-const MEMORY_CLEANUP_THRESHOLD = 50000; // cells
 
 export default function VirtualGrid({ sheetId, onCellSelect }: VirtualGridProps) {
   // Core state
   const [cells, setCells] = useState<Map<string, CellInfo>>(new Map());
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
-  const [editingCell, setEditingCell] = useState<string | null>(null);
-  
+
   // Viewport and scrolling state
   const [viewport, setViewport] = useState<ViewportInfo>({
     startRow: 0,
@@ -86,14 +85,13 @@ export default function VirtualGrid({ sheetId, onCellSelect }: VirtualGridProps)
   });
 
   // Dynamic sizing
-  const [rowHeights, setRowHeights] = useState<Map<number, number>>(new Map());
-  const [columnWidths, setColumnWidths] = useState<Map<number, number>>(new Map());
+  const [rowHeights] = useState<Map<number, number>>(new Map());
+  const [columnWidths] = useState<Map<number, number>>(new Map());
 
   // Refs for DOM elements and performance
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const renderCacheRef = useRef<Map<string, ImageData>>(new Map());
   const loadingCacheRef = useRef<Set<string>>(new Set());
   const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -280,6 +278,7 @@ export default function VirtualGrid({ sheetId, onCellSelect }: VirtualGridProps)
 
     // Update scroll state
     setScrollState(prev => ({
+      ...prev,
       scrollTop,
       scrollLeft,
       isScrolling: true,

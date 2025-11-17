@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo } from 'react';
+import { useState, useEffect, memo } from 'react';
 import { PerformanceMetrics } from './grid/types';
 import { MemoryUtils } from '../utils/MemoryManager';
 import { asyncOperationManager } from '../utils/AsyncOperationManager';
@@ -14,7 +14,7 @@ interface PerformanceMonitorProps {
  * Shows FPS, memory usage, errors, and optimization suggestions
  */
 export const PerformanceMonitor = memo<PerformanceMonitorProps>(({ isVisible, onClose }) => {
-  const [metrics, setMetrics] = useState<PerformanceMetrics>({
+  const [metrics] = useState<PerformanceMetrics>({
     fps: 60,
     renderTime: 0,
     cellsRendered: 0,

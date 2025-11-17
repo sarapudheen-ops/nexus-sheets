@@ -1,5 +1,4 @@
-import { enhancedFormulaEngine, FormulaResult, FormulaContext } from './EnhancedFormulaEngine';
-import { AsyncUtils } from './AsyncOperationManager';
+import { enhancedFormulaEngine, FormulaContext } from './EnhancedFormulaEngine';
 import { errorHandler } from './ErrorHandler';
 
 /**
@@ -160,7 +159,7 @@ class AdvancedFormulaEngine {
       };
 
       // Evaluate formula
-      const result = await enhancedFormulaEngine.evaluateFormula(formula, context);
+      await enhancedFormulaEngine.evaluateFormula(formula, context);
       
       // Update volatile function timestamp
       const volatileFunc = this.volatileFunctions.get(cellRef);
@@ -308,7 +307,7 @@ class AdvancedFormulaEngine {
       }
       
       // Evaluate array values
-      const values = await this.calculateDynamicArrayValues(formula, result.dimensions, context);
+      const values = await this.calculateDynamicArrayValues(result.dimensions);
       
       const arrayResult: ArrayFormulaResult = {
         values,
@@ -396,9 +395,7 @@ class AdvancedFormulaEngine {
    * Calculate dynamic array values
    */
   private async calculateDynamicArrayValues(
-    formula: string,
     dimensions: { rows: number; cols: number },
-    context: FormulaContext
   ): Promise<any[][]> {
     const values: any[][] = [];
     
@@ -445,10 +442,10 @@ class AdvancedFormulaEngine {
           newData = await this.fetchApiData(source.url!);
           break;
         case 'database':
-          newData = await this.fetchDatabaseData(source.connectionString!);
+          newData = await this.fetchDatabaseData();
           break;
         case 'file':
-          newData = await this.fetchFileData(source.filePath!);
+          newData = await this.fetchFileData();
           break;
       }
       
@@ -481,7 +478,7 @@ class AdvancedFormulaEngine {
   /**
    * Fetch database data (placeholder)
    */
-  private async fetchDatabaseData(connectionString: string): Promise<any> {
+  private async fetchDatabaseData(): Promise<any> {
     // This would require a database driver
     throw new Error('Database connections not implemented');
   }
@@ -489,7 +486,7 @@ class AdvancedFormulaEngine {
   /**
    * Fetch file data (placeholder)
    */
-  private async fetchFileData(filePath: string): Promise<any> {
+  private async fetchFileData(): Promise<any> {
     // This would require file system access
     throw new Error('File data sources not implemented');
   }

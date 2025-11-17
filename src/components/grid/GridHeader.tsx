@@ -49,9 +49,9 @@ export const GridHeader = memo<GridHeaderProps>(({
 
   // Optimized header cell renderer
   const renderHeaderCell = useCallback((index: number) => {
-    const isSelected = selectedRange && 
+    const isSelected = !!(selectedRange &&
       index >= selectedRange.startCol && 
-      index <= selectedRange.endCol;
+      index <= selectedRange.endCol);
 
     const handleClick = () => {
       onHeaderClick(0, index, '');

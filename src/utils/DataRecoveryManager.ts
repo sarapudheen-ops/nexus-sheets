@@ -340,7 +340,7 @@ class DataRecoveryManager {
    */
   private async createSnapshot(sheetId: string, data: any): Promise<RecoverySnapshot> {
     const dataString = JSON.stringify(data);
-    let finalData = data;
+    let finalData: any = data;
     let compressed = false;
     
     // Compress if enabled and data is large
@@ -468,7 +468,7 @@ class DataRecoveryManager {
    */
   async checkDataIntegrity(sheetId: string): Promise<DataIntegrityCheck> {
     try {
-      const data = await invoke('get_sheet_data_full', { sheetId });
+      const data = await invoke('get_sheet_data_full', { sheetId }) as any;
       const errors: string[] = [];
       const warnings: string[] = [];
       const corruptedCells: Array<{ row: number; col: number; reason: string }> = [];
@@ -493,7 +493,7 @@ class DataRecoveryManager {
       }
       
       // Check for circular references
-      const circularRefs = await this.detectCircularReferences(data);
+      const circularRefs = await this.detectCircularReferences();
       if (circularRefs.length > 0) {
         warnings.push(`Circular references detected: ${circularRefs.join(', ')}`);
       }
@@ -551,7 +551,7 @@ class DataRecoveryManager {
   /**
    * Detect circular references
    */
-  private async detectCircularReferences(data: any): Promise<string[]> {
+  private async detectCircularReferences(): Promise<string[]> {
     // Simplified circular reference detection
     const circularRefs: string[] = [];
     

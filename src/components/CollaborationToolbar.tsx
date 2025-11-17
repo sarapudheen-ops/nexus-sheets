@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Button } from './ui/Button';
-import { Modal } from './ui/Modal';
-import { Input } from './ui/Input';
-import { LoadingSpinner } from './ui/LoadingSpinner';
+import Button from './ui/Button';
+import Modal from './ui/Modal';
+import Input from './ui/Input';
+import LoadingSpinner from './ui/LoadingSpinner';
 import { useToast } from '../hooks/useToast';
 import { CollaborationManager, UserPresence } from '../utils/CollaborationManager';
 
@@ -88,7 +88,7 @@ export const CollaborationToolbar: React.FC<CollaborationToolbarProps> = ({
         setShareLink(link);
       }
     } catch (error) {
-      showToast('Failed to generate share link', 'error');
+      showToast({ message: 'Failed to generate share link', type: 'error' });
     } finally {
       setIsGeneratingLink(false);
     }
@@ -98,9 +98,9 @@ export const CollaborationToolbar: React.FC<CollaborationToolbarProps> = ({
   const copyShareLink = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(shareLink);
-      showToast('Share link copied to clipboard', 'success');
+      showToast({ message: 'Share link copied to clipboard', type: 'success' });
     } catch (error) {
-      showToast('Failed to copy link', 'error');
+      showToast({ message: 'Failed to copy link', type: 'error' });
     }
   }, [shareLink, showToast]);
 
@@ -195,7 +195,6 @@ export const CollaborationToolbar: React.FC<CollaborationToolbarProps> = ({
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
         title="Share Spreadsheet"
-        size="md"
       >
         <div className="space-y-4">
           <p className="text-gray-600 dark:text-gray-400">
@@ -214,7 +213,7 @@ export const CollaborationToolbar: React.FC<CollaborationToolbarProps> = ({
                 readOnly
                 className="font-mono text-sm"
               />
-              
+
               <div className="flex gap-2">
                 <Button
                   onClick={copyShareLink}

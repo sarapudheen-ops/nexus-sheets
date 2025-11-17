@@ -7,8 +7,6 @@ import { GRID_CONSTANTS, PERFORMANCE_THRESHOLDS } from '../constants';
  */
 export function useGridPerformance(
   cells: Map<string, CellInfo>,
-  selectedCell: { row: number; col: number } | null,
-  selectedRange: { startRow: number; startCol: number; endRow: number; endCol: number } | null
 ) {
   const [isScrolling, setIsScrolling] = useState(false);
   const [renderMetrics, setRenderMetrics] = useState<PerformanceMetrics>({
@@ -115,7 +113,7 @@ export function useGridPerformance(
   }, []);
 
   const handleScrollEnd = useCallback(() => {
-    scrollTimeoutRef.current = setTimeout(() => {
+    scrollTimeoutRef.current = window.setTimeout(() => {
       setIsScrolling(false);
     }, GRID_CONSTANTS.SCROLL_DEBOUNCE_MS);
   }, []);

@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useCallback } from 'react';
+import classNames from 'classnames';
 import { GridCellProps } from './types';
 import { CSS_CLASSES } from './constants';
 
@@ -41,13 +42,13 @@ export const GridCell = memo<GridCellProps>(({
     };
 
     // Apply conditional formatting if present
-    if (cellInfo?.conditionalFormat) {
-      const format = cellInfo.conditionalFormat;
-      if (format.backgroundColor) {
-        baseStyles.backgroundColor = format.backgroundColor;
+    if (cellInfo?.conditionalFormat?.format) {
+      const format = cellInfo.conditionalFormat.format;
+      if (format.background) {
+        baseStyles.backgroundColor = format.background;
       }
-      if (format.textColor) {
-        baseStyles.color = format.textColor;
+      if (format.text_format?.color) {
+        baseStyles.color = format.text_format.color;
       }
     }
 
@@ -70,9 +71,9 @@ export const GridCell = memo<GridCellProps>(({
 
     return baseStyles;
   }, [
-    colIndex, 
-    isSelected, 
-    isInRange, 
+    colIndex,
+    isSelected,
+    isInRange,
     isScrolling,
     cellInfo?.conditionalFormat,
     cellInfo?.format
@@ -81,29 +82,29 @@ export const GridCell = memo<GridCellProps>(({
   // Memoized display value with formatting
   const displayValue = useMemo(() => {
     if (!cellInfo) return '';
-    
+
     // Show formula in edit mode, value otherwise
     const rawValue = cellInfo.isFormula && cellInfo.formula ? cellInfo.formula : cellInfo.value;
-    
+
     // Apply number formatting if present
     if (cellInfo.format?.number_format && !isNaN(Number(cellInfo.value))) {
       const num = Number(cellInfo.value);
-      switch (cellInfo.format.number_format) {
-        case 'Currency':
-          return new Intl.NumberFormat('en-US', { 
-            style: 'currency', 
-            currency: 'USD' 
-          }).format(num);
-        case 'Percentage':
-          return new Intl.NumberFormat('en-US', { 
-            style: 'percent',
-            minimumFractionDigits: 2
-          }).format(num / 100);
-        default:
-          return rawValue;
+      const format = cellInfo.format.number_format;
+
+      if ('Currency' in format) {
+        return new Intl.NumberFormat('en-US', {
+          style: 'currency',
+          currency: format.Currency.symbol || 'USD',
+          minimumFractionDigits: format.Currency.decimals,
+        }).format(num);
+      } else if ('Percentage' in format) {
+        return new Intl.NumberFormat('en-US', {
+          style: 'percent',
+          minimumFractionDigits: format.Percentage.decimals,
+        }).format(num);
       }
     }
-    
+
     return rawValue;
   }, [cellInfo]);
 
@@ -111,15 +112,15 @@ export const GridCell = memo<GridCellProps>(({
   const handleClick = useCallback((event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    
+
     // Don't handle clicks during scrolling for performance
     if (isScrolling) return;
-    
+
     onSelect(
-      rowIndex, 
-      colIndex, 
-      cellInfo?.value || '', 
-      cellInfo?.formula, 
+      rowIndex,
+      colIndex,
+      cellInfo?.value || '',
+      cellInfo?.formula,
       cellInfo?.isFormula || false
     );
   }, [rowIndex, colIndex, cellInfo, onSelect, isScrolling]);
@@ -128,24 +129,20 @@ export const GridCell = memo<GridCellProps>(({
   const handleDoubleClick = useCallback((event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    
+
     if (isScrolling) return;
-    
+
     onEdit(rowIndex, colIndex, cellInfo?.value || '');
   }, [rowIndex, colIndex, cellInfo?.value, onEdit, isScrolling]);
 
   // Memoized class names
-  const className = useMemo(() => {
-    const classes = [CSS_CLASSES.GRID_CELL];
-    
-    if (isSelected) classes.push(CSS_CLASSES.SELECTED);
-    if (isInRange) classes.push(CSS_CLASSES.IN_RANGE);
-    if (isScrolling) classes.push(CSS_CLASSES.SCROLLING);
-    if (cellInfo?.locked) classes.push('locked');
-    if (cellInfo?.isFormula) classes.push('formula');
-    
-    return classes.join(' ');
-  }, [isSelected, isInRange, isScrolling, cellInfo?.locked, cellInfo?.isFormula]);
+  const className = classNames(CSS_CLASSES.GRID_CELL, {
+    [CSS_CLASSES.SELECTED]: isSelected,
+    [CSS_CLASSES.IN_RANGE]: isInRange,
+    [CSS_CLASSES.SCROLLING]: isScrolling,
+    'locked': cellInfo?.locked,
+    'formula': cellInfo?.isFormula,
+  });
 
   return (
     <div
@@ -153,7 +150,7 @@ export const GridCell = memo<GridCellProps>(({
       style={cellStyles}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
-      title={cellInfo?.comment?.text || displayValue}
+      title={cellInfo?.comment?.content || displayValue}
       role="gridcell"
       aria-selected={isSelected}
       aria-rowindex={rowIndex + 1}
@@ -161,7 +158,7 @@ export const GridCell = memo<GridCellProps>(({
       tabIndex={isSelected ? 0 : -1}
     >
       {displayValue}
-      
+
       {/* Formula indicator */}
       {cellInfo?.isFormula && (
         <div
@@ -179,7 +176,7 @@ export const GridCell = memo<GridCellProps>(({
           aria-hidden="true"
         />
       )}
-      
+
       {/* Comment indicator */}
       {cellInfo?.comment && (
         <div
@@ -197,7 +194,7 @@ export const GridCell = memo<GridCellProps>(({
           aria-hidden="true"
         />
       )}
-      
+
       {/* Hyperlink indicator */}
       {cellInfo?.hyperlink && (
         <div

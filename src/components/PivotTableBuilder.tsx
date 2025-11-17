@@ -1,9 +1,9 @@
-import React, { useState, useCallback, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/tauri';
-import { Button } from './ui/Button';
-import { Input } from './ui/Input';
-import { Modal } from './ui/Modal';
-import { LoadingSpinner } from './ui/LoadingSpinner';
+import React, { useState, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import Button from './ui/Button';
+import Input from './ui/Input';
+import Modal from './ui/Modal';
+import LoadingSpinner from './ui/LoadingSpinner';
 import { useToast } from '../hooks/useToast';
 
 interface PivotField {
@@ -68,9 +68,7 @@ export const PivotTableBuilder: React.FC<PivotTableBuilderProps> = ({
   const [filterFields, setFilterFields] = useState<PivotField[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [draggedItem, setDraggedItem] = useState<DragItem | null>(null);
-  const { showToast } = useToast();
-
-  const dragOverRef = useRef<HTMLDivElement>(null);
+  const { showError, showSuccess } = useToast();
 
   // Load available fields from source range
   const loadFields = useCallback(async () => {
@@ -84,11 +82,11 @@ export const PivotTableBuilder: React.FC<PivotTableBuilderProps> = ({
       });
       setAvailableFields(fields);
     } catch (error) {
-      showToast(`Failed to load fields: ${error}`, 'error');
+      showError(`Failed to load fields: ${error}`);
     } finally {
       setIsLoading(false);
     }
-  }, [sourceRange, sheetId, showToast]);
+  }, [sourceRange, sheetId, showError]);
 
   // Handle drag start
   const handleDragStart = useCallback((e: React.DragEvent, item: DragItem) => {
@@ -179,12 +177,12 @@ export const PivotTableBuilder: React.FC<PivotTableBuilderProps> = ({
   // Create pivot table
   const createPivotTable = useCallback(async () => {
     if (!pivotName.trim() || !sourceRange.trim()) {
-      showToast('Please provide pivot table name and source range', 'error');
+      showError('Please provide pivot table name and source range');
       return;
     }
 
     if (valueFields.length === 0) {
-      showToast('Please add at least one value field', 'error');
+      showError('Please add at least one value field');
       return;
     }
 
@@ -211,14 +209,14 @@ export const PivotTableBuilder: React.FC<PivotTableBuilderProps> = ({
       });
 
       onPivotTableCreated(pivotTable);
-      showToast('Pivot table created successfully', 'success');
+      showSuccess('Pivot table created successfully');
       onClose();
     } catch (error) {
-      showToast(`Failed to create pivot table: ${error}`, 'error');
+      showError(`Failed to create pivot table: ${error}`);
     } finally {
       setIsLoading(false);
     }
-  }, [pivotName, sourceRange, rowFields, columnFields, valueFields, filterFields, sheetId, onPivotTableCreated, showToast, onClose]);
+  }, [pivotName, sourceRange, rowFields, columnFields, valueFields, filterFields, sheetId, onPivotTableCreated, showError, showSuccess, onClose]);
 
   // Reset form
   const resetForm = useCallback(() => {
