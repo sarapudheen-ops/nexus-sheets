@@ -13,6 +13,9 @@ interface MenuBarProps {
   onNameManager: () => void;
   onChartDialog: () => void;
   onSheetProtection: () => void;
+  onFormatCells: () => void;
+  onSort: () => void;
+  onFilter: () => void;
 }
 
 type MenuKey = "File" | "Edit" | "View" | "Insert" | "Format" | "Data" | "Help";
@@ -113,7 +116,7 @@ export default function MenuBar(props: MenuBarProps) {
           <MenuButton name="Format" />
           {openMenu === "Format" && (
             <div className="menu">
-              <Item label="Format Cells" onClick={props.onNameManager} />
+              <Item label="Format Cells" onClick={props.onFormatCells} />
             </div>
           )}
         </div>
@@ -122,8 +125,8 @@ export default function MenuBar(props: MenuBarProps) {
           <MenuButton name="Data" />
           {openMenu === "Data" && (
             <div className="menu">
-              <Item label="Sort" onClick={() => {}} />
-              <Item label="Filter" onClick={() => {}} />
+              <Item label="Sort" onClick={props.onSort} />
+              <Item label="Filter" onClick={props.onFilter} />
             </div>
           )}
         </div>
@@ -132,8 +135,8 @@ export default function MenuBar(props: MenuBarProps) {
           <MenuButton name="Help" />
           {openMenu === "Help" && (
             <div className="menu">
-              <Item label="Docs" onClick={() => window.open("https://", "_blank")} />
-              <Item label="About" onClick={() => {}} />
+              <Item label="Docs" onClick={() => window.open("https://docs.google.com/spreadsheets/d/1_s_QT25JXy_wy-b-4_f-I_f-s_V-f-s_V-f-s_V-f-s_V/edit?usp=sharing", "_blank")} />
+              <Item label="About" onClick={() => alert("Spreadsheet App v1.0")} />
             </div>
           )}
         </div>

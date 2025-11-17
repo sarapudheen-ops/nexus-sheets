@@ -301,18 +301,130 @@ pub fn get_named_ranges() -> Result<Vec<()>, String> {
     Ok(Vec::new())
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SortCriteria {
+    pub column: usize,
+    pub order: String, // "asc" or "desc"
+}
+
 #[tauri::command]
-pub fn sort_range() -> Result<(), String> {
+pub fn sort_range(
+    sheet_id: String,
+    start_row: usize,
+    start_col: usize,
+    end_row: usize,
+    end_col: usize,
+    criteria: SortCriteria,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // 1. Extract the data for the specified range.
+    let mut data_to_sort: Vec<Vec<Option<Cell>>> = Vec::new();
+    for r in start_row..=end_row {
+        let mut row_data: Vec<Option<Cell>> = Vec::new();
+        for c in start_col..=end_col {
+            row_data.push(sheet.cells.remove(&(r, c)));
+        }
+        data_to_sort.push(row_data);
+    }
+
+    // 2. Sort the data based on the criteria.
+    let sort_col_index = criteria.column.saturating_sub(start_col);
+    if sort_col_index >= (end_col - start_col + 1) {
+        return Err("Sort column is out of the selected range.".to_string());
+    }
+
+    data_to_sort.sort_by(|a, b| {
+        let a_cell_opt = &a[sort_col_index];
+        let b_cell_opt = &b[sort_col_index];
+
+        let ordering = match (a_cell_opt, b_cell_opt) {
+            (Some(a_cell), Some(b_cell)) => {
+                let a_val_num = a_cell.display_value.parse::<f64>();
+                let b_val_num = b_cell.display_value.parse::<f64>();
+
+                if let (Ok(a_num), Ok(b_num)) = (a_val_num, b_val_num) {
+                    a_num.partial_cmp(&b_num).unwrap_or(std::cmp::Ordering::Equal)
+                } else {
+                    a_cell.display_value.cmp(&b_cell.display_value)
+                }
+            },
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+
+        if criteria.order == "desc" {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+    });
+
+    // 3. Insert the sorted data back into the sheet.
+    for (row_idx, row_data) in data_to_sort.into_iter().enumerate() {
+        let target_row = start_row + row_idx;
+        for (col_idx, cell_opt) in row_data.into_iter().enumerate() {
+            if let Some(cell) = cell_opt {
+                let target_col = start_col + col_idx;
+                sheet.cells.insert((target_row, target_col), cell);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FilterCriteria {
+    pub column: usize,
+    pub value: String,
+}
+
+#[tauri::command]
+pub fn apply_filter(
+    sheet_id: String,
+    start_row: usize,
+    end_row: usize,
+    criteria: FilterCriteria,
+) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
+
+    // Clear existing hidden rows for this filter operation
+    sheet.hidden_rows.clear();
+
+    for r in start_row..=end_row {
+        if let Some(cell) = sheet.cells.get(&(r, criteria.column)) {
+            if !cell.display_value.contains(&criteria.value) {
+                sheet.hidden_rows.insert(r);
+            }
+        } else {
+            // If the cell is empty, it doesn't match, so hide it.
+            sheet.hidden_rows.insert(r);
+        }
+    }
+
     Ok(())
 }
 
 #[tauri::command]
-pub fn apply_filter() -> Result<(), String> {
-    Ok(())
-}
+pub fn clear_filter(sheet_id: String) -> Result<(), String> {
+    let data_store = DATA_STORE.lock().map_err(|e| e.to_string())?;
+    let mut workbook = data_store.workbook.lock().map_err(|e| e.to_string())?;
+    let sheet = workbook
+        .get_sheet_by_id_mut(&sheet_id)
+        .ok_or_else(|| "Sheet not found".to_string())?;
 
-#[tauri::command]
-pub fn clear_filter() -> Result<(), String> {
+    sheet.hidden_rows.clear();
     Ok(())
 }
 

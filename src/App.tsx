@@ -14,6 +14,9 @@ import ChartDialog from "./components/ChartDialog";
 import SheetProtection from "./components/SheetProtection";
 import PrintPreview from "./components/PrintPreview";
 import MenuBar from "./components/MenuBar";
+import FormatCellsDialog from "./components/FormatCellsDialog";
+import SortDialog from "./components/SortDialog";
+import FilterDialog from "./components/FilterDialog";
 
 function App() {
   const [sheets, setSheets] = useState<SheetMetadata[]>([]);
@@ -34,6 +37,13 @@ function App() {
   const [editingChart, setEditingChart] = useState<ChartType | null>(null);
   const [isSheetProtectionOpen, setIsSheetProtectionOpen] = useState(false);
   const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
+  const [isFormatCellsOpen, setIsFormatCellsOpen] = useState(false);
+  const [isSortDialogOpen, setIsSortDialogOpen] = useState(false);
+  const [isFilterDialogOpen, setIsFilterDialogOpen] = useState(false);
+  const [selection, setSelection] = useState<{
+    start: { row: number; col: number };
+    end: { row: number; col: number };
+  } | null>(null);
 
   useEffect(() => {
     loadSheets();
@@ -499,6 +509,11 @@ function App() {
     }
   };
 
+  const handleSortApplied = () => {
+    setIsSortDialogOpen(false);
+    loadSheets();
+  };
+
   return (
     <div className="app">
       <MenuBar
@@ -514,6 +529,9 @@ function App() {
         onNameManager={() => setIsNameManagerOpen(true)}
         onChartDialog={() => setIsChartDialogOpen(true)}
         onSheetProtection={() => setIsSheetProtectionOpen(true)}
+        onFormatCells={() => setIsFormatCellsOpen(true)}
+        onSort={() => setIsSortDialogOpen(true)}
+        onFilter={() => setIsFilterDialogOpen(true)}
       />
       <FormulaBar
         cellRef={getCellRef()}
@@ -560,7 +578,20 @@ function App() {
       <div className="grid-container" style={{ position: 'relative' }}>
         {activeSheetId && (
           <>
-            <Grid sheetId={activeSheetId} onCellSelect={handleCellSelect} />
+            <Grid
+              sheetId={activeSheetId}
+              onCellSelect={handleCellSelect}
+              onSelectionChange={(newSelection) => {
+                if (newSelection) {
+                  setSelection({
+                    start: { row: newSelection.start_row, col: newSelection.start_col },
+                    end: { row: newSelection.end_row, col: newSelection.end_col },
+                  });
+                } else {
+                  setSelection(null);
+                }
+              }}
+            />
             {charts.map((chart) => (
               <Chart
                 key={chart.id}
@@ -604,6 +635,34 @@ function App() {
         isOpen={isPrintPreviewOpen}
         onClose={() => setIsPrintPreviewOpen(false)}
       />
+      <FormatCellsDialog
+        isOpen={isFormatCellsOpen}
+        onClose={() => setIsFormatCellsOpen(false)}
+        sheetId={activeSheetId}
+        selectedCell={selectedCell}
+        onFormatApplied={handleFormatApplied}
+      />
+      {selection && (
+        <SortDialog
+          isOpen={isSortDialogOpen}
+          onClose={() => setIsSortDialogOpen(false)}
+          sheetId={activeSheetId}
+          selection={selection}
+          onSortApplied={handleSortApplied}
+        />
+      )}
+      {selection && (
+        <FilterDialog
+          isOpen={isFilterDialogOpen}
+          onClose={() => setIsFilterDialogOpen(false)}
+          onFilterApplied={() => {
+            setIsFilterDialogOpen(false);
+            // Add logic to refresh the grid
+          }}
+          sheetId={activeSheetId}
+          selection={selection}
+        />
+      )}
     </div>
   );
 }

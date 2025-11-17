@@ -603,3 +603,16 @@ export type CellSelection =
   | { type: 'row'; rows: number[] }
   | { type: 'column'; columns: number[] }
   | { type: 'all' };
+
+export interface CellInfo {
+  value: string;
+  formula?: string;
+  isFormula: boolean;
+  format?: CellFormat;
+  conditionalFormat?: ConditionalFormatResult;
+  validation?: ValidationConfig;
+  comment?: Comment;
+  hyperlink?: Hyperlink;
+  sparkline?: Sparkline;
+  locked?: boolean;
+}

@@ -10,6 +10,7 @@ import { colIndexToLetter, isValidCoordinate, EXCEL_CONSTANTS } from "../utils/c
 interface GridProps {
   sheetId: string;
   onCellSelect?: (row: number, col: number, value: string, formula?: string, isFormula?: boolean) => void;
+  onSelectionChange: (selection: { start_row: number; start_col: number; end_row: number; end_col: number } | null) => void;
 }
 
 // Define grid constants (Excel-compatible scale)
@@ -129,8 +130,8 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         // Validate and clamp coordinates
         const validStartRow = Math.max(0, Math.min(startRow, TOTAL_ROWS - 1));
         const validEndRow = Math.max(validStartRow, Math.min(endRow, TOTAL_ROWS - 1));
-        
-        if (!isValidCoordinate(validStartRow, 0, TOTAL_ROWS, TOTAL_COLS) || 
+
+        if (!isValidCoordinate(validStartRow, 0, TOTAL_ROWS, TOTAL_COLS) ||
             !isValidCoordinate(validEndRow, 0, TOTAL_ROWS, TOTAL_COLS)) {
           console.warn('Invalid row range for data loading:', { startRow, endRow, validStartRow, validEndRow });
           return;
@@ -152,7 +153,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
             startCol: 0,
             endCol: TOTAL_COLS - 1,
           }).catch(() => []), // Fallback to empty array if not implemented
-          // Batch load validations for the range  
+          // Batch load validations for the range
           invoke<ValidationConfig[]>("get_validations_range", {
             sheetId,
             startRow: validStartRow,
@@ -175,22 +176,16 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         const validationMap = new Map<string, ValidationConfig>();
         const commentMap = new Map<string, Comment>();
 
-        conditionalFormats.forEach(format => {
-          if (format.row !== undefined && format.col !== undefined) {
-            formatMap.set(`${format.row}-${format.col}`, format);
-          }
+        conditionalFormats.forEach((format, i) => {
+            formatMap.set(`${validStartRow + i}-0`, format);
         });
 
-        validations.forEach(validation => {
-          if (validation.row !== undefined && validation.col !== undefined) {
-            validationMap.set(`${validation.row}-${validation.col}`, validation);
-          }
+        validations.forEach((validation, i) => {
+            validationMap.set(`${validStartRow + i}-0`, validation);
         });
 
-        comments.forEach(comment => {
-          if (comment.row !== undefined && comment.col !== undefined) {
-            commentMap.set(`${comment.row}-${comment.col}`, comment);
-          }
+        comments.forEach((comment, i) => {
+            commentMap.set(`${validStartRow + i}-0`, comment);
         });
 
         const newCells = new Map(cells);
@@ -241,7 +236,6 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 20, // Increased overscan for smoother scrolling with large datasets
-    scrollBehavior: 'auto', // Optimize for performance
   });
 
   // Ensure initial visible data is loaded before any scroll occurs
@@ -298,9 +292,9 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
   // Helper function to get cell style based on formatting
   const getCellStyle = (cellInfo?: CellInfo): React.CSSProperties => {
     if (!cellInfo || !cellInfo.format) return {};
-    
+
     const style: React.CSSProperties = {};
-    
+
     if (cellInfo.format.text_format?.bold) style.fontWeight = 'bold';
     if (cellInfo.format.text_format?.italic) style.fontStyle = 'italic';
     if (cellInfo.format.text_format?.underline) style.textDecoration = 'underline';
@@ -308,7 +302,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
     if (cellInfo.format.background) style.backgroundColor = cellInfo.format.background;
     if (cellInfo.format.alignment?.horizontal) style.textAlign = cellInfo.format.alignment.horizontal.toLowerCase() as 'left' | 'center' | 'right' | 'justify';
     if (cellInfo.format.alignment?.vertical) style.verticalAlign = cellInfo.format.alignment.vertical.toLowerCase() as 'top' | 'middle' | 'bottom';
-    
+
     return style;
   };
 
@@ -325,7 +319,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           col,
           value
         });
-        
+
         if (!isValid) {
           const validationMessage = await invoke<string>("get_validation_message", {
             sheetId,
@@ -342,7 +336,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
       // Update the cell value
       const newCells = new Map(cells);
       const existingCell = newCells.get(cellKey);
-      
+
       if (existingCell) {
         newCells.set(cellKey, {
           ...existingCell,
@@ -357,7 +351,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           formula: value.trim().startsWith("=") ? value : undefined
         } as CellInfo);
       }
-      
+
       setCells(newCells);
 
       // Save to backend
@@ -367,7 +361,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         col,
         value
       });
-    
+
     } catch (error) {
       console.error("Failed to update cell:", error);
       setValidationError("Failed to update cell");
@@ -377,9 +371,9 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
   // Handle hyperlink click
   const handleHyperlinkClick = async (e: React.MouseEvent, hyperlink: Hyperlink | undefined) => {
     if (!hyperlink) return;
-    
+
     e.preventDefault();
-    
+
     try {
       if (hyperlink.link_type && 'Url' in hyperlink.link_type) {
         window.open(hyperlink.link_type.Url, '_blank');
@@ -400,7 +394,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
   // Handle hyperlink hover
   const handleHyperlinkHover = (e: React.MouseEvent, hyperlink: Hyperlink | undefined) => {
     if (!hyperlink) return;
-    
+
     if (hyperlink.link_type && 'Url' in hyperlink.link_type) {
       const target = e.currentTarget as HTMLElement;
       target.style.cursor = 'pointer';
@@ -414,7 +408,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         // Calculate optimal width based on content
         let maxWidth = 0;
         const visibleRows = rowVirtualizer.getVirtualItems();
-        
+
         for (const virtualRow of visibleRows) {
           const cellKey = `${virtualRow.index}-${col}`;
           const cellInfo = cells.get(cellKey);
@@ -424,14 +418,14 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
             maxWidth = Math.max(maxWidth, contentWidth, 50);
           }
         }
-        
+
         if (maxWidth > 0) {
           const newColumnWidths = new Map(columnWidths);
           newColumnWidths.set(col, Math.max(maxWidth + 10, COLUMN_WIDTH));
           setColumnWidths(newColumnWidths);
         }
       }
-      
+
       // Update backend
       await invoke("auto_fit_columns", {
         sheetId,
@@ -458,14 +452,14 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
             maxHeight = Math.max(maxHeight, contentHeight, ROW_HEIGHT);
           }
         }
-        
+
         if (maxHeight > ROW_HEIGHT) {
           const newRowHeights = new Map(rowHeights);
           newRowHeights.set(row, maxHeight);
           setRowHeights(newRowHeights);
         }
       }
-      
+
       // Update backend
       await invoke("auto_fit_rows", {
         sheetId,
@@ -487,13 +481,13 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         const sourceCell = cells.get(sourceCellKey);
         sourceValues.push(sourceCell?.value || "");
       }
-      
+
       // Fill down to target cells
       for (let row = range.startRow + 1; row <= range.endRow; row++) {
         for (let col = range.startCol; col <= range.endCol; col++) {
           const targetCellKey = `${row}-${col}`;
           const value = sourceValues[col - range.startCol];
-          
+
           // Update local state
           const newCells = new Map(cells);
           const existingCell = newCells.get(targetCellKey);
@@ -512,7 +506,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
             } as CellInfo);
           }
           setCells(newCells);
-          
+
           // Save to backend
           await invoke("update_cell", {
             sheetId,
@@ -537,13 +531,13 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         const sourceCell = cells.get(sourceCellKey);
         sourceValues.push(sourceCell?.value || "");
       }
-      
+
       // Fill right to target cells
       for (let col = range.startCol + 1; col <= range.endCol; col++) {
         for (let row = range.startRow; row <= range.endRow; row++) {
           const targetCellKey = `${row}-${col}`;
           const value = sourceValues[row - range.startRow];
-          
+
           // Update local state
           const newCells = new Map(cells);
           const existingCell = newCells.get(targetCellKey);
@@ -562,7 +556,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
             } as CellInfo);
           }
           setCells(newCells);
-          
+
           // Save to backend
           await invoke("update_cell", {
             sheetId,
@@ -586,10 +580,10 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         startRow,
         count
       });
-      
+
       // Update local state to reflect the insertion
       setHiddenRows(prev => new Set(prev));
-      
+
       // Reload data after insertion
       const visibleRows = rowVirtualizer.getVirtualItems();
       if (visibleRows.length > 0) {
@@ -611,10 +605,10 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         startCol,
         count
       });
-      
+
       // Update local state to reflect the insertion
       setHiddenColumns(prev => new Set(prev));
-      
+
       // Reload data after insertion
       const visibleRows = rowVirtualizer.getVirtualItems();
       if (visibleRows.length > 0) {
@@ -636,7 +630,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         startRow,
         count
       });
-      
+
       // Update local state to reflect the deletion
       const newCells = new Map(cells);
       for (let r = startRow; r < startRow + count && r < TOTAL_ROWS; r++) {
@@ -645,7 +639,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         }
       }
       setCells(newCells);
-      
+
       // Update hidden rows if necessary
       setHiddenRows(prev => {
         const newSet = new Set(prev);
@@ -668,7 +662,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         startCol,
         count
       });
-      
+
       // Update local state to reflect the deletion
       const newCells = new Map(cells);
       for (let r = 0; r < TOTAL_ROWS; r++) {
@@ -677,7 +671,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         }
       }
       setCells(newCells);
-      
+
       // Update hidden columns if necessary
       setHiddenColumns(prev => {
         const newSet = new Set(prev);
@@ -694,7 +688,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
   // Handle clipboard operations
   const handleCopy = async () => {
     if (!selectedRange && !selectedCell) return;
-    
+
     try {
       let range = selectedRange;
       if (!range && selectedCell) {
@@ -705,22 +699,22 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           endCol: selectedCell.col
         };
       }
-      
+
       if (range) {
         setClipboardRange({
           ...range,
           isCut: false
         });
-        
+
         // Copy data to clipboard using the backend
         const data = await invoke<string[][]>("copy_range", {
           sheetId,
           startRow: range.startRow,
-          startCol: range.startCol, 
+          startCol: range.startCol,
           endRow: range.endRow,
           endCol: range.endCol
         });
-        
+
         // In a real browser environment, you'd use navigator.clipboard.writeText
         // For now, we'll just store it in state
         console.log("Copied data:", data);
@@ -732,7 +726,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
 
   const handleCut = async () => {
     if (!selectedRange && !selectedCell) return;
-    
+
     try {
       let range = selectedRange;
       if (!range && selectedCell) {
@@ -743,7 +737,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           endCol: selectedCell.col
         };
       }
-      
+
       if (range) {
         setClipboardRange({
           ...range,
@@ -757,13 +751,13 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
 
   const handlePaste = async () => {
     if (!clipboardRange || !selectedCell) return;
-    
+
     try {
       const pasteStartRow = selectedCell.row;
       const pasteStartCol = selectedCell.col;
       const rangeRows = clipboardRange.endRow - clipboardRange.startRow + 1;
       const rangeCols = clipboardRange.endCol - clipboardRange.startCol + 1;
-      
+
       // Paste data from backend
       await invoke("paste_range", {
         sheetId,
@@ -775,18 +769,18 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         cols: rangeCols,
         isCut: clipboardRange.isCut
       });
-      
+
       // If it was a cut operation, clear the clipboard range
       if (clipboardRange.isCut) {
         setClipboardRange(null);
       }
-      
+
       // Reload data in the relevant area
       const visibleRows = rowVirtualizer.getVirtualItems();
       if (visibleRows.length > 0) {
         const firstVisible = visibleRows[0].index;
         const lastVisible = visibleRows[visibleRows.length - 1].index;
-        await loadData(Math.min(firstVisible, pasteStartRow), 
+        await loadData(Math.min(firstVisible, pasteStartRow),
                       Math.max(lastVisible, pasteStartRow + rangeRows - 1));
       }
     } catch (error) {
@@ -1240,13 +1234,13 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
   // Get list values for dropdown if cell has validation
   const getListValues = (cellInfo?: CellInfo): string[] => {
     if (!cellInfo || !cellInfo.validation) return [];
-    
-    if (cellInfo.validation.rule && 
-        typeof cellInfo.validation.rule === 'object' && 
+
+    if (cellInfo.validation.rule &&
+        typeof cellInfo.validation.rule === 'object' &&
         'List' in cellInfo.validation.rule) {
       return (cellInfo.validation.rule as any).List?.values || [];
     }
-    
+
     return [];
   };
 
@@ -1258,7 +1252,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
 
   // Main render
   return (
-    <div 
+    <div
       className="grid-container"
       ref={containerRef}
       style={{
@@ -1301,10 +1295,10 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         {/* Column headers */}
         {Array.from({ length: TOTAL_COLS }).map((_, colIndex) => {
           if (hiddenColumns.has(colIndex)) return null;
-          
+
           const colWidth = columnWidths.get(colIndex) || COLUMN_WIDTH;
           const isFrozenColumn = freezePanes && colIndex < freezePanes.column;
-          
+
           // Calculate left position for frozen columns
           let frozenLeft = ROW_HEADER_WIDTH;
           if (isFrozenColumn) {
@@ -1324,7 +1318,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
               style={{
                 width: `${colWidth}px`,
                 height: `${HEADER_HEIGHT}px`,
-                backgroundColor: isFrozenColumn 
+                backgroundColor: isFrozenColumn
                   ? "#1a1a1a"
                   : selectedRange && selectedRange.startCol <= colIndex && selectedRange.endCol >= colIndex
                     ? selectedRange.startRow === 0 && selectedRange.endRow === TOTAL_ROWS - 1
@@ -1417,7 +1411,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           );
         })}
         </div>
-      
+
       {/* Grid container with virtualization */}
       <div
         className="virtual-grid"
@@ -1432,7 +1426,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
         {/* Render frozen rows if any */}
         {freezePanes && Array.from({ length: freezePanes.row }).map((_, rowIndex) => {
           if (hiddenRows.has(rowIndex)) return null;
-          
+
           const rowHeight = rowHeights.get(rowIndex) || ROW_HEIGHT;
 
           return (
@@ -1514,7 +1508,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                 }}
               >
                 {rowIndex + 1}
-                
+
                 {/* Resize handle */}
                 <div
                   style={{
@@ -1539,16 +1533,16 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                   }}
                 />
               </div>
-              
+
               {/* Cells in the frozen row */}
               {Array.from({ length: TOTAL_COLS }).map((_, colIndex) => {
                 if (hiddenColumns.has(colIndex)) return null;
-                
+
                 const cellKey = `${rowIndex}-${colIndex}`;
                 const cellInfo = cells.get(cellKey);
                 const isEditing = editingCell === cellKey;
                 const isSelected = selectedCell?.row === rowIndex && selectedCell?.col === colIndex;
-                
+
                 // Check if this cell is in the selected range
                 const isInSelectedRange = selectedRange &&
                   rowIndex >= selectedRange.startRow &&
@@ -1593,8 +1587,8 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                   borderRight: isFinalFrozenColumn ? "2px solid #4a90e2" : "1px solid #444",
                   boxShadow: isFinalFrozenColumn ? "2px 0 4px rgba(0,0,0,0.3)" : undefined,
                   ...cellFormatStyle,
-                  backgroundColor: isFrozenColumn 
-                    ? "#1a1a1a" 
+                  backgroundColor: isFrozenColumn
+                    ? "#1a1a1a"
                     : cellFormatStyle.backgroundColor || undefined,
                 };
 
@@ -1739,19 +1733,19 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                           console.warn('Invalid cell coordinates for selection:', { rowIndex, colIndex });
                           return;
                         }
-                        
+
                         // Start drag selection
                         setSelectedCell({ row: rowIndex, col: colIndex });
                         setSelectedRange(null);
                         setIsDragging(true);
                         setDragStart({ row: rowIndex, col: colIndex });
-                        
+
                         // Call onCellSelect callback
                         if (onCellSelect) {
                           const cellInfo = cells.get(`${rowIndex}-${colIndex}`);
                           onCellSelect(
-                            rowIndex, 
-                            colIndex, 
+                            rowIndex,
+                            colIndex,
                             cellInfo?.value || "",
                             cellInfo?.formula,
                             cellInfo?.isFormula || false
@@ -1866,7 +1860,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                               let fillStartCol = colIndex;
                               let fillEndRow = rowIndex;
                               let fillEndCol = colIndex;
-                              
+
                               if (selectedRange) {
                                 fillStartRow = selectedRange.startRow;
                                 fillStartCol = selectedRange.startCol;
@@ -1896,7 +1890,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                                 // Complete the fill operation
                                 document.removeEventListener('mousemove', handleMouseMove);
                                 document.removeEventListener('mouseup', handleMouseUp);
-                                
+
                                 setIsDragging(false);
                                 setDragStart(null);
 
@@ -1931,9 +1925,9 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                             height={rowHeight - 4}
                           />
                         ) : cellInfo?.hyperlink ? (
-                          <a 
-                            onClick={(e) => handleHyperlinkClick(e, cellInfo.hyperlink)} 
-                            onMouseEnter={(e) => handleHyperlinkHover(e, cellInfo.hyperlink)} 
+                          <a
+                            onClick={(e) => handleHyperlinkClick(e, cellInfo.hyperlink)}
+                            onMouseEnter={(e) => handleHyperlinkHover(e, cellInfo.hyperlink)}
                             style={{color: '#0000FF', textDecoration: 'underline', cursor: 'pointer'}}
                           >
                             {cellInfo.hyperlink.display_text || cellInfo.value}
@@ -1990,7 +1984,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
             </div>
           );
         })}
-        
+
         {/* Render virtualized rows (non-frozen) */}
         {/* Frozen rows are skipped here since they're rendered separately above */}
         <div
@@ -2117,7 +2111,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                 }}
               />
             </div>
-            
+
             {/* Cells in the virtualized row */}
             {Array.from({ length: TOTAL_COLS }).map((_, colIndex) => {
               // Skip hidden columns
@@ -2172,8 +2166,8 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                 borderRight: isFinalFrozenColumn ? "2px solid #4a90e2" : "1px solid #444",
                 boxShadow: isFinalFrozenColumn ? "2px 0 4px rgba(0,0,0,0.3)" : undefined,
                 ...cellFormatStyle,
-                backgroundColor: isFrozenColumn 
-                  ? "#1a1a1a" 
+                backgroundColor: isFrozenColumn
+                  ? "#1a1a1a"
                   : cellFormatStyle.backgroundColor || undefined,
               };
 
@@ -2301,19 +2295,19 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                         console.warn('Invalid cell coordinates for selection:', { row: virtualRow.index, colIndex });
                         return;
                       }
-                      
+
                       // Start drag selection
                       setSelectedCell({ row: virtualRow.index, col: colIndex });
                       setSelectedRange(null);
                       setIsDragging(true);
                       setDragStart({ row: virtualRow.index, col: colIndex });
-                      
+
                       // Call onCellSelect callback
                       if (onCellSelect) {
                         const cellInfo = cells.get(`${virtualRow.index}-${colIndex}`);
                         onCellSelect(
-                          virtualRow.index, 
-                          colIndex, 
+                          virtualRow.index,
+                          colIndex,
                           cellInfo?.value || "",
                           cellInfo?.formula,
                           cellInfo?.isFormula || false
@@ -2428,7 +2422,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                             let fillStartCol = colIndex;
                             let fillEndRow = virtualRow.index;
                             let fillEndCol = colIndex;
-                            
+
                             if (selectedRange) {
                               fillStartRow = selectedRange.startRow;
                               fillStartCol = selectedRange.startCol;
@@ -2458,7 +2452,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                               // Complete the fill operation
                               document.removeEventListener('mousemove', handleMouseMove);
                               document.removeEventListener('mouseup', handleMouseUp);
-                              
+
                               setIsDragging(false);
                               setDragStart(null);
 
@@ -2493,9 +2487,9 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
                           height={rowHeight - 4}
                         />
                       ) : cellInfo?.hyperlink ? (
-                        <a 
-                          onClick={(e) => handleHyperlinkClick(e, cellInfo.hyperlink)} 
-                          onMouseEnter={(e) => handleHyperlinkHover(e, cellInfo.hyperlink)} 
+                        <a
+                          onClick={(e) => handleHyperlinkClick(e, cellInfo.hyperlink)}
+                          onMouseEnter={(e) => handleHyperlinkHover(e, cellInfo.hyperlink)}
                           style={{color: '#0000FF', textDecoration: 'underline', cursor: 'pointer'}}
                         >
                           {cellInfo.hyperlink.display_text || cellInfo.value}
@@ -2553,7 +2547,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           );
         })}
       </div>
-      
+
       {/* Row context menu */}
       {showRowContextMenu && (
         <div
@@ -2664,7 +2658,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           </div>
         </div>
       )}
-      
+
       {/* Column context menu */}
       {showColumnContextMenu && (
         <div
@@ -2775,7 +2769,7 @@ export default function Grid({ sheetId, onCellSelect }: GridProps) {
           </div>
         </div>
       )}
-      
+
       {/* Cell context menu */}
       {showCellContextMenu && (
         <div

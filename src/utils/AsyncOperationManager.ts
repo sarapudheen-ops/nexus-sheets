@@ -163,8 +163,6 @@ export const AsyncUtils = {
    * Execute formula calculation asynchronously
    */
   async calculateFormula(
-    formula: string,
-    cellValues: Map<string, any>,
     onProgress?: (progress: number) => void
   ): Promise<any> {
     const operationId = `formula-${Date.now()}`;

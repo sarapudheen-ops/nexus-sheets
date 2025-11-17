@@ -672,7 +672,7 @@ export const AccessibilityUtils = {
     table.setAttribute('aria-label', 'Spreadsheet');
     
     const headers = table.querySelectorAll('th');
-    headers.forEach((header, index) => {
+    headers.forEach((header) => {
       header.setAttribute('role', 'columnheader');
       header.setAttribute('aria-sort', 'none');
       header.setAttribute('tabindex', '0');
@@ -695,7 +695,7 @@ export const AccessibilityUtils = {
   /**
    * Ensure minimum color contrast
    */
-  checkColorContrast(foreground: string, background: string): {
+  checkColorContrast(): {
     ratio: number;
     aaCompliant: boolean;
     aaaCompliant: boolean;

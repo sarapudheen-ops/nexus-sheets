@@ -1,6 +1,6 @@
-import React, { memo, useMemo, useCallback } from 'react';
+import { memo, useMemo, useCallback } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { GridCoreProps, CellInfo } from './types';
+import { GridCoreProps } from './types';
 import { GridHeader } from './GridHeader';
 import { GridRow } from './GridRow';
 import { GridCell } from './GridCell';
@@ -12,7 +12,6 @@ import { GRID_CONSTANTS } from './constants';
  * Optimized for large datasets with virtual scrolling
  */
 export const GridCore = memo<GridCoreProps>(({
-  sheetId,
   cells,
   selectedCell,
   selectedRange,
@@ -27,19 +26,15 @@ export const GridCore = memo<GridCoreProps>(({
     isScrolling, 
     renderMetrics, 
     optimizedCells 
-  } = useGridPerformance(cells, selectedCell, selectedRange);
+  } = useGridPerformance(cells);
 
   // Memoized virtualizer configuration
-  const rowVirtualizer = useMemo(() => 
-    useVirtualizer({
+  const rowVirtualizer = useVirtualizer({
       count: GRID_CONSTANTS.TOTAL_ROWS,
       getScrollElement: () => scrollRef.current,
       estimateSize: () => GRID_CONSTANTS.ROW_HEIGHT,
       overscan: isScrolling ? 2 : 5, // Reduce overscan during scrolling
-      measureElement: (element) => element?.getBoundingClientRect().height ?? GRID_CONSTANTS.ROW_HEIGHT,
-    }), 
-    [scrollRef, isScrolling]
-  );
+    });
 
   // Memoized column configuration
   const columnConfig = useMemo(() => ({
@@ -60,9 +55,9 @@ export const GridCore = memo<GridCoreProps>(({
         colIndex={colIndex}
         cellInfo={cellInfo}
         isSelected={selectedCell?.row === rowIndex && selectedCell?.col === colIndex}
-        isInRange={selectedRange && 
+        isInRange={!!(selectedRange &&
           rowIndex >= selectedRange.startRow && rowIndex <= selectedRange.endRow &&
-          colIndex >= selectedRange.startCol && colIndex <= selectedRange.endCol}
+          colIndex >= selectedRange.startCol && colIndex <= selectedRange.endCol)}
         onSelect={onCellSelect}
         onEdit={onCellEdit}
         isScrolling={isScrolling}
@@ -71,10 +66,7 @@ export const GridCore = memo<GridCoreProps>(({
   }, [optimizedCells, selectedCell, selectedRange, onCellSelect, onCellEdit, isScrolling]);
 
   // Memoized virtual items to prevent unnecessary re-renders
-  const virtualItems = useMemo(() => 
-    rowVirtualizer.getVirtualItems(), 
-    [rowVirtualizer.range?.startIndex, rowVirtualizer.range?.endIndex]
-  );
+  const virtualItems = rowVirtualizer.getVirtualItems();
 
   return (
     <div 
@@ -93,7 +85,7 @@ export const GridCore = memo<GridCoreProps>(({
         type="column"
         config={columnConfig}
         selectedRange={selectedRange}
-        onHeaderClick={onCellSelect}
+        onHeaderClick={(colIndex: number) => onCellSelect(0, colIndex, '', undefined, false)}
       />
 
       {/* Virtual Grid Container */}
@@ -118,7 +110,7 @@ export const GridCore = memo<GridCoreProps>(({
           {virtualItems.map((virtualRow) => (
             <GridRow
               key={virtualRow.key}
-              virtualRow={virtualRow}
+              virtualRow={virtualRow as any}
               columnConfig={columnConfig}
               renderCell={renderCell}
               isScrolling={isScrolling}

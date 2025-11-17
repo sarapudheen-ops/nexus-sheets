@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Editor } from '@monaco-editor/react';
-import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
-import { Modal } from '../ui/Modal';
-import { LoadingSpinner } from '../ui/LoadingSpinner';
+import Button from '../ui/Button';
+import Input from '../ui/Input';
+import Modal from '../ui/Modal';
+import LoadingSpinner from '../ui/LoadingSpinner';
 import { useToast } from '../../hooks/useToast';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -28,7 +28,7 @@ interface ScriptTrigger {
 }
 
 interface ScriptEditorProps {
-  isOpen: bool an;
+  isOpen: boolean;
   onClose: () => void;
   script?: Script;
   onSave: (script: Script) => void;
@@ -51,7 +51,7 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   
   const editorRef = useRef<any>(null);
-  const { showToast } = useToast();
+  const { showSuccess, showError } = useToast();
 
   useEffect(() => {
     if (script) {
@@ -102,7 +102,7 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
     setValidationErrors([]);
 
     try {
-      const result = await invoke<{ success: bool ean; errors: string[] }>('validate_script_code', {
+      const result = await invoke<{ success: boolean; errors: string[] }>('validate_script_code', {
         code,
         language,
       });
@@ -124,7 +124,7 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const executeScript = async () => {
     const isValid = await validateCode();
     if (!isValid) {
-      showToast('Please fix validation errors before executing', 'error');
+      showError('Please fix validation errors before executing');
       return;
     }
 
@@ -142,15 +142,15 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
       });
 
       if (result.success) {
-        showToast(`Script executed successfully in ${result.execution_time_ms}ms`, 'success');
+        showSuccess(`Script executed successfully in ${result.execution_time_ms}ms`);
         if (result.value) {
           console.log('Script result:', result.value);
         }
       } else {
-        showToast(`Script error: ${result.error}`, 'error');
+        showError(`Script error: ${result.error}`);
       }
     } catch (error) {
-      showToast(`Execution error: ${error}`, 'error');
+      showError(`Execution error: ${error}`);
     } finally {
       setIsExecuting(false);
     }
@@ -158,13 +158,13 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      showToast('Script name is required', 'error');
+      showError('Script name is required');
       return;
     }
 
     const isValid = await validateCode();
     if (!isValid) {
-      showToast('Please fix validation errors before saving', 'error');
+      showError('Please fix validation errors before saving');
       return;
     }
 
@@ -219,7 +219,7 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
   if (!isOpen) return null;
 
   return (
-    <Modal size="full" onClose={onClose}>
+    <Modal isOpen={isOpen} size="full" onClose={onClose}>
       <div className="flex flex-col h-full">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">

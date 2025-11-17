@@ -61,7 +61,9 @@ class ErrorHandler {
     // Cleanup old errors
     if (this.errors.size > this.maxErrors) {
       const oldestKey = this.errors.keys().next().value;
-      this.errors.delete(oldestKey);
+      if (oldestKey) {
+        this.errors.delete(oldestKey);
+      }
     }
     
     // Notify listeners
@@ -97,12 +99,12 @@ class ErrorHandler {
       id: `error-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       message,
       category: this.categorizeError(message, stack),
-      severity: this.determineSeverity(message, stack, context),
+      severity: this.determineSeverity(message),
       timestamp: Date.now(),
       stack,
       context,
       userAction,
-      recoverable: this.isRecoverable(message, stack)
+      recoverable: this.isRecoverable(message)
     };
   }
 
@@ -153,8 +155,6 @@ class ErrorHandler {
    */
   private determineSeverity(
     message: string,
-    stack?: string,
-    context?: Record<string, any>
   ): ErrorSeverity {
     const lowerMessage = message.toLowerCase();
     
@@ -193,7 +193,7 @@ class ErrorHandler {
   /**
    * Check if error is recoverable
    */
-  private isRecoverable(message: string, stack?: string): boolean {
+  private isRecoverable(message: string): boolean {
     const lowerMessage = message.toLowerCase();
     
     // Non-recoverable errors
@@ -241,10 +241,10 @@ class ErrorHandler {
         this.recoverFromMemoryError();
         break;
       case ErrorCategory.COORDINATE:
-        this.recoverFromCoordinateError(errorInfo);
+        this.recoverFromCoordinateError();
         break;
       case ErrorCategory.FORMULA:
-        this.recoverFromFormulaError(errorInfo);
+        this.recoverFromFormulaError();
         break;
     }
   }
@@ -275,7 +275,7 @@ class ErrorHandler {
   /**
    * Coordinate error recovery
    */
-  private recoverFromCoordinateError(errorInfo: ErrorInfo): void {
+  private recoverFromCoordinateError(): void {
     try {
       // Reset to safe coordinates
       const safeCoordinates = { row: 0, col: 0 };
@@ -294,7 +294,7 @@ class ErrorHandler {
   /**
    * Formula error recovery
    */
-  private recoverFromFormulaError(errorInfo: ErrorInfo): void {
+  private recoverFromFormulaError(): void {
     try {
       // Clear formula cache
       window.dispatchEvent(new CustomEvent('clearFormulaCache'));
@@ -337,14 +337,14 @@ class ErrorHandler {
       case ErrorCategory.COORDINATE:
         actions.push({
           label: 'Reset Position',
-          action: () => this.recoverFromCoordinateError(errorInfo)
+          action: () => this.recoverFromCoordinateError()
         });
         break;
         
       case ErrorCategory.FORMULA:
         actions.push({
           label: 'Clear Formula Cache',
-          action: () => this.recoverFromFormulaError(errorInfo)
+          action: () => this.recoverFromFormulaError()
         });
         break;
         
